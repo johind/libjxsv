@@ -1,0 +1,6 @@
+# The insecureAPI buffer check asks for the optional C11 Annex K functions such as memcpy_s, which
+# glibc does not provide.
+Checks: '-*,bugprone-*,-bugprone-easily-swappable-parameters,clang-analyzer-*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,performance-*,portability-*'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(^|.*/)(include|src)/.*'
+FormatStyle: file

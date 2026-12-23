@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Jori Hinderfeld
+
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: libjxsv
+Description: JPEG XS RTP payload mapping library
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -ljxsv
+Cflags: -I${includedir} @JXSV_PKG_CONFIG_CFLAGS@

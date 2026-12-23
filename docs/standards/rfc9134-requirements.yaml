@@ -1,0 +1,301 @@
+schema_version: 1
+sources:
+  - RFC 9134
+  - verified erratum 6752
+  - SMPTE ST 2110-10:2022 section 7.6.1, for field and PsF segment timestamps
+profile: complete-payload-mapping-declared-iso-baseline
+requirements:
+  - id: RFC9134-3.4-FRAME-STRUCTURE
+    section: "3.4"
+    strength: SHALL
+    owner: picture-segment
+    disposition: implemented
+    requirement: "A progressive frame has one picture segment; an interlaced frame has two field picture segments whose VS+CS byte sequences, including Part 3 field-order metadata, are identical. The packetizer compares the two segments' prefixes. The depacketizer keeps the first field's prefix, up to JXSV_FIELD_PREFIX_CAPACITY bytes, and compares the second field's with it byte for byte; a longer prefix in a two-field stream is a limit."
+    implementation: src/packetizer.c:jxsv_packetizer_begin_frame, src/depacketizer.c:complete_field
+    evidence:
+      positive: ["tests/test_packetizer.c:test_interlaced", "tests/test_packetizer.c:test_interlaced_field_boxes", "tests/test_depacketizer.c:run_roundtrip", "tests/test_depacketizer.c:test_field_prefix_capacity"]
+      negative: ["tests/test_packetizer.c:test_interlaced", "tests/test_packetizer.c:test_interlaced_field_boxes", "tests/test_depacketizer.c:test_field_box_mismatch", "tests/test_depacketizer.c:test_field_prefix_capacity"]
+
+  - id: RFC9134-3.3-VS-OPTIONAL-METADATA
+    section: "3.3"
+    strength: MAY
+    owner: picture-segment
+    disposition: implemented
+    requirement: "The VS box optionally carries the buffer model and the mastering display metadata. The parser finds the CS box and the codestream after a VS box of any size, and the packetizer and depacketizer use the parsed size for the header unit and slice offsets."
+    implementation: src/picture_segment.c:inspect_prefix, src/picture_segment.c:jxsv_picture_segment_prefix_size
+    evidence:
+      positive: ["tests/test_picture_segment.c:test_video_support_children", "tests/test_picture_segment.c:test_prefix_size", "tests/test_depacketizer.c:run_roundtrip"]
+      negative: ["tests/test_picture_segment.c:test_video_support_errors", "tests/test_picture_segment.c:test_prefix_size"]
+
+  - id: RFC9134-3.3-CONFORMANCE-LEFT-TO-DECODER
+    section: "3.3"
+    strength: informative-boundary
+    owner: picture-segment/packetizer/depacketizer
+    disposition: implemented
+    requirement: "Ppih and Plev \"specify limits on the capabilities needed to decode the codestream\"; the payload format carries them in jxpl and a=fmtp and asks no more of the codestream than its structure. The builder, parser, packetizer, and depacketizer check only the codestream structure that payload mapping reads (markers in order, the picture header fields that shape the slices, CDT horizontal sampling, the WGT band count, the first SLH, and EOC), and send and receive a codestream whatever its profile, level, sublevel, or agreement with schar. They do require jxpl to repeat the codestream's Ppih and Plev, since a=fmtp is compared with jxpl. The opt-in jxsv_picture_segment_check reports conformance to ISO/IEC 21122-1 and -2 for a caller that wants it; nothing else calls it."
+    implementation: src/picture_segment.c:inspect_codestream, src/picture_segment.c:jxsv_picture_segment_check
+    evidence:
+      positive: ["tests/test_packetizer.c:test_conformance_left_to_caller", "tests/test_depacketizer.c:test_value_failures_complete_field", "tests/test_picture_segment.c:test_check_arguments_and_boxes", "tests/test_picture_segment.c:test_encoder_codestreams"]
+      negative: ["tests/test_picture_segment.c:test_codestream_header_errors", "tests/test_picture_segment.c:test_registered_values_and_resources"]
+
+  - id: RFC9134-4.4-STREAM-BOX-LAYOUT
+    section: "4.4"
+    strength: SHALL
+    owner: picture-segment
+    disposition: deferred
+    requirement: "Every VS box and every CS box of a stream keeps its layout: the same sub boxes at the same byte offsets, while their values may change. Neither the packetizer nor the depacketizer compares one frame's layout with the next."
+    related_requirements: [RFC9134-3.3-VS-OPTIONAL-METADATA]
+    evidence: {}
+
+  - id: RFC9134-4-ONE-STREAM-PER-SSRC
+    section: "4"
+    strength: required-format
+    owner: RTP adapter
+    disposition: external
+    requirement: "Each JPEG XS stream uses a distinct RTP stream and SSRC."
+
+  - id: RFC9134-4.1-PACKETIZATION-BOUNDARIES
+    section: "4.1"
+    strength: SHALL
+    owner: packetizer
+    disposition: implemented
+    requirement: "Each RTP payload contains data from exactly one packetization unit; all non-final fragments have the configured size and unit boundaries coincide with payload-data boundaries."
+    implementation: src/packetizer.c:jxsv_packetizer_next
+    evidence:
+      positive: ["tests/test_packetizer.c:run_progressive"]
+      negative: ["tests/test_packetizer.c:test_errors"]
+
+  - id: RFC9134-4.1-CODESTREAM-UNIT
+    section: "4.1"
+    strength: SHALL
+    owner: packetizer/depacketizer
+    disposition: implemented
+    requirement: "For K=0, one complete picture segment is one packetization unit; an interlaced frame therefore has two units. The depacketizer fails a unit only when the layout of its boxes fails (a box's size, type, or order, or the colr method). A value in the boxes that fails ISO/IEC 21122-3, and a codestream header whose structure cannot be read, are reported in the result's box_status and codestream_status with the completed unit, since dropping the picture over a time code or a codestream a decoder may still read costs more than reporting it. In slice mode the header unit's codestream header gives the slice count, so a header whose markers or picture header cannot be read still fails the unit; full profile, level, and sample-characteristics conformance is opt-in via jxsv_picture_segment_check."
+    implementation: src/packetizer.c, src/depacketizer.c, src/depacketizer.c:complete_field, src/picture_segment.c:jxsv_picture_segment_inspect_layers
+    evidence:
+      positive: ["tests/test_depacketizer.c:run_roundtrip", "tests/test_depacketizer.c:test_value_failures_complete_field"]
+      negative: ["tests/test_depacketizer.c:test_value_failures_complete_field"]
+
+  - id: RFC9134-4.1-SLICE-UNITS
+    section: "4.1"
+    strength: SHALL
+    owner: slice-indexer/packetizer
+    disposition: implemented
+    requirement: "For K=1, the VS+CS+codestream header is one unit, each slice is a separate following unit, and the final slice unit includes EOC. A slice begins with SLH, the only slice header ISO/IEC 21122-1:2022 Table A.2 defines."
+    implementation: src/stream.c:jxsv_index_segment, src/picture_segment.c:jxsv_slice_header_unit_slice_count
+    evidence:
+      positive: ["tests/test_packetizer.c:test_precinct_slice_indexing", "tests/test_rfc9134_wire_vectors.c:test_slice_packet_headers", "tests/test_packetizer.c:test_precinct_columns", "tests/test_packetizer.c:test_long_precinct"]
+      negative: ["tests/test_packetizer.c:test_precinct_slice_indexing", "tests/test_packetizer.c:test_precinct_columns", "tests/test_packetizer.c:test_broken_precinct_lengths", "tests/test_depacketizer.c:test_invalid_slice_header_unit", "tests/test_depacketizer.c:test_malformed_slice_fields", "fuzz/fuzz_packetizer.c"]
+
+  - id: RFC9134-4.1-EMPTY-PACKETS
+    section: "4.1"
+    strength: application-dependent
+    owner: application
+    disposition: external
+    requirement: "Any encoder padding or empty-RTP-packet policy used to regulate packet count is application-specific."
+
+  - id: RFC9134-4.2-MARKER
+    section: "4.2"
+    strength: SHALL
+    owner: core and RTP adapter
+    disposition: implemented
+    requirement: "Marker is one only on the final packet of a progressive frame or interlaced field; the core emits/validates the instruction and the RTP adapter applies it. For T=0, Figure 8 puts the marker on the packet that ends the last slice with EOC, and the depacketizer refuses a field marked elsewhere. The depacketizer completes a field when its marker packet arrives, so that packet must also arrive last. RFC 9134 does not say whether a T=0 sender sends it last; a sender that marks the last packet it sends instead loses the field. No independent T=0 sender has been tested."
+    implementation: src/packetizer.c:jxsv_packetizer_next, src/depacketizer.c:jxsv_depacketizer_push
+    evidence:
+      positive: ["tests/test_packetizer.c:test_interlaced", "tests/test_depacketizer.c:run_roundtrip"]
+      negative: ["tests/test_depacketizer.c:test_discontinuities", "tests/test_depacketizer.c:test_marker_on_final_slice"]
+
+  - id: RFC9134-4.2-PAYLOAD-TYPE
+    section: "4.2"
+    strength: SHALL
+    owner: RTP adapter
+    disposition: external
+    requirement: "The session dynamically assigns the RTP payload type."
+
+  - id: RFC9134-4.2-TIMESTAMP-CLOCK
+    section: "4.2"
+    strength: SHALL
+    owner: RTP adapter
+    disposition: external
+    requirement: "The adapter assigns sampling timestamps using a 90 kHz clock and truncates a non-integral sampling instant to the next lower integer."
+
+  - id: RFC9134-ERRATA6752-FIELD-TIMESTAMPS
+    section: "4.2, erratum 6752"
+    strength: verified-correction
+    owner: depacketizer
+    disposition: implemented
+    requirement: "Packets in one field share a timestamp, and a frame begins at a later timestamp than the field before it (section 4.2); a first packet that repeats the previous timestamp returns DISCONTINUITY and still starts the frame. The second field of a frame shares the first field's timestamp or is later: SMPTE ST 2110-10:2022 7.6.1 gives both PsF segments one timestamp and puts the second interlaced field half a frame period later, erratum 6752 lets interlaced fields differ, and section 4.2 as published gave both fields the frame's timestamp. A second field earlier than the first is a discontinuity. An interlaced second field at the first field's timestamp is not flagged; result.timestamp lets the caller check ST 2110-10."
+    implementation: src/depacketizer.c:continues_previous_field
+    evidence:
+      positive: ["tests/test_depacketizer.c:run_roundtrip", "tests/test_depacketizer.c:test_field_timestamps", "tests/test_depacketizer.c:test_interlaced_timestamps"]
+      negative: ["tests/test_depacketizer.c:test_field_timestamps", "tests/test_depacketizer.c:test_interlaced_timestamps"]
+
+  - id: JXSV-DEPACKETIZER-RESYNCHRONIZATION
+    section: "project receiver policy; RFC 3550 A.1; RFC 9134 4.3 F counter"
+    strength: policy
+    owner: depacketizer
+    disposition: implemented
+    requirement: "A dropped frame costs only that frame. After a drop the depacketizer waits for a packet that can start a frame and keeps the packet that revealed the problem when it can. Packets up to 100 sequence numbers behind (RFC 3550 MAX_MISORDER) are late and leave the frame in progress intact. Frame continuity (timestamp and F counter, which RFC 9134 describes as an aid) is checked only between completed frames. A packet is judged by its frame context before its position, so the first packet of a frame that arrives while another frame is in progress reports DISCONTINUITY and starts its frame, even though the frame in progress holds its position. A new sequence number for a position the frame in progress holds drops that frame. With T=1 a segment's first packet starts a frame even at the dropped frame's timestamp, so a frame sent again from its first packet is delivered; with T=0, where position cannot mark a start, a packet with the dropped frame's timestamp is ignored. A packet that reveals an incident but cannot be kept, for a malformed payload header or a limit, is dropped, and the push reports the incident."
+    implementation: src/depacketizer.c:jxsv_depacketizer_push
+    evidence:
+      positive: ["tests/test_depacketizer.c:test_recovery_after_mid_frame_loss", "tests/test_depacketizer.c:test_lost_marker_packet", "tests/test_depacketizer.c:test_stale_packet_keeps_frame", "tests/test_depacketizer.c:test_join_mid_frame", "tests/test_depacketizer.c:test_arbitrary_loss_discards_frame", "tests/test_depacketizer.c:test_frame_cut_short_without_gap", "tests/test_depacketizer.c:test_one_packet_field_after_loss", "tests/test_depacketizer.c:test_first_field_where_second_belongs", "tests/test_depacketizer.c:test_loss_reported_before_packet_error"]
+      negative: ["tests/test_depacketizer.c:test_discontinuities", "tests/test_depacketizer.c:test_backward_sequence_jump", "tests/test_depacketizer.c:test_late_and_repeated_positions", "tests/test_depacketizer.c:test_arbitrary_repeated_position"]
+
+  - id: RFC9134-4.3-HEADER-LAYOUT
+    section: "4.3"
+    strength: required-format
+    owner: payload-header
+    disposition: implemented
+    requirement: "Every RTP payload begins with the four-byte T/K/L/I/F/SEP/P header at the specified widths; I=01 is reserved."
+    implementation: src/payload_header.c
+    evidence:
+      positive: ["tests/test_payload_header.c:test_vectors", "tests/vectors/rfc9134-payload-header.csv"]
+      negative: ["tests/test_payload_header.c:test_vectors", "fuzz/fuzz_payload_header.c"]
+
+  - id: RFC9134-4.3-TRANSMISSION-MODE
+    section: "4.3"
+    strength: SHALL
+    owner: packetizer/depacketizer
+    disposition: implemented
+    requirement: "T remains constant for a configured RTP stream; T=1 emits natural order, while T=0 allows arbitrary unit/fragment order after the caller's RTP reorder layer."
+    implementation: src/packetizer.c, src/depacketizer.c
+    evidence:
+      positive: ["tests/test_depacketizer.c:test_two_slice_arbitrary", "tests/test_rfc9134_wire_vectors.c:test_slice_packet_headers"]
+      negative: ["tests/test_depacketizer.c:test_discontinuities", "tests/test_depacketizer.c:test_payload_header_against_stream"]
+
+  - id: RFC9134-4.3-PACKETIZATION-MODE
+    section: "4.3"
+    strength: SHALL
+    owner: payload-header/stream-config
+    disposition: implemented
+    requirement: "K remains constant for a configured RTP stream, selects codestream or slice mode, and must be one when T is zero."
+    implementation: src/payload_header.c:validate_header, src/stream.c:jxsv_validate_stream_config, src/depacketizer.c:read_payload_header
+    evidence:
+      positive: ["tests/test_packetizer.c:run_progressive"]
+      negative: ["tests/test_packetizer.c:test_errors", "tests/test_depacketizer.c:test_payload_header_against_stream"]
+
+  - id: RFC9134-4.3-LAST
+    section: "4.3"
+    strength: SHALL
+    owner: packetizer/depacketizer
+    disposition: implemented
+    requirement: "L marks the final fragment of each unit, is set whenever marker is set, and equals marker on every K=0 packet."
+    implementation: src/packetizer.c:jxsv_packetizer_next, src/depacketizer.c:jxsv_depacketizer_push
+    evidence:
+      positive: ["tests/test_packetizer.c:run_progressive"]
+      negative: ["tests/test_depacketizer.c:test_discontinuities", "tests/test_depacketizer.c:test_codestream_last_matches_marker", "tests/test_depacketizer.c:test_payload_header_against_stream", "tests/test_depacketizer.c:test_malformed_slice_fields"]
+
+  - id: RFC9134-4.3-INTERLACED-INFORMATION
+    section: "4.3"
+    strength: required-format
+    owner: packetizer/depacketizer
+    disposition: implemented
+    requirement: "I=00 identifies progressive payload; I=10 and I=11 identify the first and second field picture segments and each field codestream height is half the displayed height."
+    implementation: src/packetizer.c, src/depacketizer.c
+    evidence:
+      positive: ["tests/test_packetizer.c:test_interlaced", "tests/test_depacketizer.c:run_roundtrip"]
+      negative: ["tests/test_depacketizer.c:test_payload_header_against_stream", "tests/test_depacketizer.c:test_first_field_where_second_belongs"]
+
+  - id: RFC9134-4.3-FRAME-COUNTER
+    section: "4.3"
+    strength: required-format
+    owner: packetizer/depacketizer
+    disposition: implemented
+    requirement: "F identifies frames modulo 32, stays equal across both fields, and increments after each complete frame."
+    implementation: src/packetizer.c:jxsv_packetizer_next, src/depacketizer.c:jxsv_depacketizer_push
+    evidence:
+      positive: ["tests/test_packetizer.c:test_interlaced", "tests/test_packetizer.c:run_progressive"]
+      negative: ["tests/test_depacketizer.c:test_field_frame_counter"]
+
+  - id: RFC9134-4.3-SEP-P-COUNTERS
+    section: "4.3"
+    strength: required-format
+    owner: packetizer/depacketizer
+    disposition: implemented
+    requirement: "K=0 extends P with SEP; K=1 uses SEP=2047 for the header and slice ordinal modulo 2047 otherwise; P begins at zero and advances modulo 2048 within each unit. Section 4.3 lets both counters wrap, so a field may have more than 2047 slices and a unit more than 2048 packets. libjxsv does not support that: it refuses a K=1 field of more than 2047 slices, a K=1 unit of more than 2048 packets, and a K=0 picture segment of more than 2048 x 2048 packets with LIMIT_EXCEEDED, so neither counter ever wraps (docs/capabilities.md, Limits)."
+    implementation: src/packetizer.c:jxsv_packetizer_next, src/depacketizer.c
+    evidence:
+      positive: ["tests/test_packetizer.c:run_progressive", "tests/test_packetizer.c:test_precinct_slice_indexing", "tests/test_rfc9134_wire_vectors.c:test_codestream_sep_extension", "tests/test_rfc9134_wire_vectors.c:test_codestream_sep_reassembly", "tests/test_packetizer.c:test_packet_count_limits", "tests/test_packetizer.c:test_header_unit_packet_limit"]
+      negative: ["tests/test_depacketizer.c:test_discontinuities", "tests/test_packetizer.c:test_packet_count_limits", "tests/test_packetizer.c:test_header_unit_packet_limit", "tests/test_depacketizer.c:test_malformed_slice_fields"]
+
+  - id: RFC9134-7-PARAMETER-CONSISTENCY
+    section: "7"
+    strength: SHALL
+    owner: media-parameters
+    disposition: implemented
+    requirement: "Known declarative media parameters are cross-checked against configured payload modes and observable picture-segment metadata; discrepancies are reported and payload data remains authoritative. Payload metadata that ISO/IEC 21122-3 A.5.3.2 leaves unknown (frat = 0, schar Valid_Flag = 0) is not observable and cannot disagree with depth, sampling, or exactframerate; with unknown sampling, the identity matrix of R'G'B' samples agrees with any colorimetry. sampling=KEY agrees with Sampling_Structure 0, which VSF TR-08:2026 Table 1 gives a single component; the boxes cannot tell it from 4:2:2, so KEY and YCbCr-4:2:2 each agree with either payload, and docs/api.md leaves the component-count comparison to the caller."
+    implementation: src/media_parameters.c:jxsv_media_parameters_validate
+    evidence:
+      positive: ["tests/test_media_parameters.c:test_validation", "tests/test_media_parameters.c:test_unknown_payload_values", "tests/test_media_parameters.c:test_key_sampling_structure", "tests/test_media_parameters.c:test_validation_mismatches", "tests/test_media_parameters.c:test_named_colour_tuples"]
+      negative: ["tests/test_media_parameters.c:test_validation", "tests/test_media_parameters.c:test_unknown_payload_values", "tests/test_media_parameters.c:test_key_sampling_structure", "tests/test_media_parameters.c:test_validation_mismatches", "tests/test_media_parameters.c:test_named_colour_tuples"]
+
+  - id: RFC9134-7.1-UNKNOWN-PARAMETERS
+    section: "7.1"
+    strength: SHALL
+    owner: media-parameters
+    disposition: implemented
+    requirement: "The narrow receiver parser ignores unrecognized parameters, including draft-only fbblevel while TDC support remains outside the declared profile."
+    implementation: src/media_parameters.c:parse_parameter
+    evidence:
+      positive: ["tests/test_media_parameters.c:test_parse_and_serialize", "fuzz/fuzz_media_parameters.c"]
+
+  - id: RFC9134-7.1-REQUIRED-PARAMETERS
+    section: "7.1"
+    strength: SHALL
+    owner: media-parameters
+    disposition: implemented
+    requirement: "rate is 90000; packetmode equals K; transmode equals T and defaults to one; T=0/K=0 is forbidden. Section 8.1 carries rate in a=rtpmap, so an a=fmtp value needs only packetmode. rate in a=fmtp is checked, then neither kept nor written: the parameter set has no rate field, and the serializer writes only what section 8.1 puts in a=fmtp. A refusal reports its reason and the entry at fault."
+    implementation: src/media_parameters.c:jxsv_media_parameters_parse
+    evidence:
+      positive: ["tests/test_media_parameters.c:test_defaults_and_errors", "tests/test_media_parameters.c:test_rfc9134_sdp_example", "tests/test_media_parameters.c:test_parse_and_serialize"]
+      negative: ["tests/test_media_parameters.c:test_defaults_and_errors", "tests/test_media_parameters.c:test_faults", "tests/test_media_parameters.c:test_constructed_states", "tests/test_media_parameters.c:test_constructed_values", "tests/test_media_parameters.c:test_arguments_and_capacity"]
+
+  - id: RFC9134-7.1-OPTIONAL-PARAMETERS
+    section: "7.1"
+    strength: declarative-format
+    owner: media-parameters
+    disposition: implemented
+    requirement: "The supported narrow module parses and canonically serializes profile, level, sublevel, depth, width, height, reduced exactframerate, interlace, segmented, sampling, colorimetry, TCS, and RANGE with RFC defaults and forbidden combinations. A defined parameter is given once (RFC 6838 4.3), a valued one with its value, and a flag without one. width and height are 1 to 32767, in a parsed and in a constructed parameter set. It does not advertise or serialize TDC-only fbblevel."
+    implementation: src/media_parameters.c
+    evidence:
+      positive: ["tests/test_media_parameters.c:test_parse_and_serialize", "tests/test_media_parameters.c:test_parameter_names", "tests/test_media_parameters.c:test_parameter_values", "tests/test_media_parameters.c:test_arguments_and_capacity", "tests/test_media_parameters.c:test_frame_rate_ratios"]
+      negative: ["tests/test_media_parameters.c:test_defaults_and_errors", "tests/test_media_parameters.c:test_faults", "tests/test_media_parameters.c:test_constructed_states", "tests/test_media_parameters.c:test_constructed_values", "tests/test_media_parameters.c:test_frame_rate_ratios"]
+
+  - id: RFC9134-8.1-SDP-MAPPING
+    section: "8.1"
+    strength: SHALL
+    owner: SDP adapter
+    disposition: external
+    requirement: "The adapter maps video/jxsv and 90000 to m=/a=rtpmap and known/unknown format parameters to a=fmtp, preserving unknown parameters outside the narrow core."
+
+  - id: RFC9134-8.2-OFFER-ANSWER
+    section: "8.2"
+    strength: SHALL
+    owner: SDP adapter
+    disposition: external
+    requirement: "The adapter requires packetmode, rejects unsupported offered parameters, preserves unknown parameters for support decisions, and returns the exact accepted fmtp values."
+    implementation: include/jxsv/jxsv.h:jxsv_media_parameters_equal
+
+  - id: RFC9134-10-MALFORMED-ROBUSTNESS
+    section: "10"
+    strength: security-requirement
+    owner: core
+    disposition: implemented
+    requirement: "Untrusted payloads, box data, slice lengths, counters, and media strings are bounded by checked lengths and caller-declared resources and cannot overrun storage."
+    implementation: src/payload_header.c, src/picture_segment.c, src/stream.c, src/depacketizer.c, src/media_parameters.c
+    evidence:
+      negative: ["tests/test_fuzz_regressions.c", "fuzz/fuzz_common.c", "tests/test_depacketizer.c:test_discontinuities", "tests/test_depacketizer.c:test_slice_counter_boundaries"]
+
+  - id: RFC9134-10-RTP-SECURITY
+    section: "10"
+    strength: SHOULD
+    owner: application/RTP stack
+    disposition: external
+    requirement: "The application selects strong RTP confidentiality, integrity, and source-authentication mechanisms."
+
+  - id: RFC9134-10-LOSS-CONGESTION
+    section: "10"
+    strength: SHALL/SHOULD
+    owner: application/RTP stack
+    disposition: external
+    requirement: "The application monitors packet loss and applies suitable congestion-control or managed-network policy."
