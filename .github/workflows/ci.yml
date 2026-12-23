@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: libjxsv
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: gcc, cxx: g++ }
+          - { cc: clang, cxx: clang++ }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: libjxsv
+      # With librtp next to it, libjxsv also builds the RTP integration test and jxsv_rtp_sender.
+      - uses: actions/checkout@v7
+        with:
+          repository: johind/librtp
+          ref: v0.1.0
+          path: librtp
+      - run: make test test-shared test-sanitizers test-release
+
+  macos:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: libjxsv
+      - uses: actions/checkout@v7
+        with:
+          repository: johind/librtp
+          ref: v0.1.0
+          path: librtp
+      # Provides clang-tidy and libFuzzer, which Apple's tools leave out.
+      - run: brew install llvm
+      - run: make check fuzz
+      - run: swift build
