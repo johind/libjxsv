@@ -84,7 +84,8 @@ static int run_roundtrip(const char *path)
         jxsv_payload_header header;
         jxsv_depacketizer_packet incoming;
         jxsv_depacketizer_result result = {0};
-        rtp_packet outgoing = {0};
+        rtp_header outgoing = {0};
+        size_t payload_size;
         rtp_packet_view parsed;
         size_t written = 0u;
         jxsv_status status = jxsv_packetizer_next(&packetizer, &emitted);
@@ -105,18 +106,18 @@ static int run_roundtrip(const char *path)
 
         memcpy(payload, emitted.payload_header, JXSV_PAYLOAD_HEADER_SIZE);
         memcpy(payload + JXSV_PAYLOAD_HEADER_SIZE, emitted.data, emitted.data_size);
-        outgoing.payload = payload;
-        outgoing.payload_size = JXSV_PAYLOAD_HEADER_SIZE + emitted.data_size;
+        payload_size = JXSV_PAYLOAD_HEADER_SIZE + emitted.data_size;
         outgoing.timestamp = timestamp;
         outgoing.ssrc = ssrc;
         outgoing.sequence_number = sequence;
         outgoing.payload_type = PAYLOAD_TYPE;
         outgoing.marker = emitted.marker;
-        CHECK(rtp_packet_write(&outgoing, datagram, sizeof(datagram), &written) == RTP_STATUS_OK);
-        CHECK(written == RTP_FIXED_HEADER_SIZE + outgoing.payload_size);
+        CHECK(rtp_packet_write(&outgoing, payload, payload_size, datagram, sizeof(datagram),
+                               &written) == RTP_STATUS_OK);
+        CHECK(written == RTP_FIXED_HEADER_SIZE + payload_size);
 
         CHECK(rtp_packet_parse(datagram, written, &parsed) == RTP_STATUS_OK);
-        CHECK(parsed.payload == payload && parsed.payload_size == outgoing.payload_size &&
+        CHECK(parsed.payload == payload && parsed.payload_size == payload_size &&
               parsed.sequence_number == sequence && parsed.timestamp == timestamp &&
               parsed.ssrc == ssrc && parsed.payload_type == PAYLOAD_TYPE &&
               parsed.marker == emitted.marker);

@@ -95,7 +95,7 @@ static void print_usage(const char *program)
             "  --sdp PATH             also write the session description to PATH\n"
             "  --dry                  load the input and print the send plan without UDP\n"
             "  --unpaced             send each frame as one burst for stress testing\n"
-            "  --payload-type N       RTP payload type (default: 96)\n"
+            "  --payload-type N       RTP payload type, 0-127 except 72-76 (default: 96)\n"
             "  --ssrc N               RTP SSRC (default: random per process)\n"
             "  --frame-rate N[/D]     media clock rate, overrides the picture segment\n"
             "  --clock-rate N         RTP clock rate (default: 90000)\n"
@@ -747,7 +747,9 @@ static int parse_options(int argc, char **argv, sender_options *options)
         }
         if (strcmp(argv[index], "--payload-type") == 0)
         {
-            if (value > RTP_MAX_PAYLOAD_TYPE)
+            /* librtp refuses to send 72-76, which look like RTCP on the wire. */
+            if (value > RTP_MAX_PAYLOAD_TYPE || (value >= RTP_FIRST_RESERVED_PAYLOAD_TYPE &&
+                                                 value <= RTP_LAST_RESERVED_PAYLOAD_TYPE))
             {
                 print_usage(argv[0]);
                 return 0;
@@ -1071,8 +1073,9 @@ int main(int argc, char **argv)
         {
             jxsv_packetizer_packet emitted = {0};
             jxsv_status status = jxsv_packetizer_next(&packetizer, &emitted);
-            rtp_packet packet = {0};
+            rtp_header header = {0};
             uint8_t *const payload = serialized + RTP_FIXED_HEADER_SIZE;
+            size_t payload_size;
             size_t written;
             ssize_t sent;
 
@@ -1084,20 +1087,19 @@ int main(int argc, char **argv)
                 goto cleanup;
             }
             /* The payload is built where the RTP packet carries it, after the 12-byte header,
-             * so rtp_packet_write only adds the header and does not copy it again. */
+             * so rtp_packet_write moves nothing. */
             memcpy(payload, emitted.payload_header, JXSV_PAYLOAD_HEADER_SIZE);
             memcpy(payload + JXSV_PAYLOAD_HEADER_SIZE, emitted.data, emitted.data_size);
-            packet.payload = payload;
-            packet.payload_size = JXSV_PAYLOAD_HEADER_SIZE + emitted.data_size;
-            packet.timestamp = options.timestamp;
-            packet.ssrc = options.ssrc;
-            packet.sequence_number = options.sequence_number;
-            packet.payload_type = (uint8_t)options.payload_type;
-            packet.marker = emitted.marker;
-            if (rtp_packet_write(&packet, serialized,
+            payload_size = JXSV_PAYLOAD_HEADER_SIZE + emitted.data_size;
+            header.timestamp = options.timestamp;
+            header.ssrc = options.ssrc;
+            header.sequence_number = options.sequence_number;
+            header.payload_type = (uint8_t)options.payload_type;
+            header.marker = emitted.marker;
+            if (rtp_packet_write(&header, payload, payload_size, serialized,
                                  RTP_FIXED_HEADER_SIZE + options.path_payload_size,
                                  &written) != RTP_STATUS_OK ||
-                written != RTP_FIXED_HEADER_SIZE + packet.payload_size)
+                written != RTP_FIXED_HEADER_SIZE + payload_size)
             {
                 fprintf(stderr, "RTP serialization failed on frame %zu\n", sent_frames);
                 goto cleanup;

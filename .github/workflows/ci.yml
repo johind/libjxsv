@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: johind/librtp
-          ref: v0.1.0
+          ref: v0.2.0
           path: librtp
       - run: make test test-shared test-sanitizers test-release
 
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: johind/librtp
-          ref: v0.1.0
+          ref: v0.2.0
           path: librtp
       # Provides clang-tidy and libFuzzer, which Apple's tools leave out.
       - run: brew install llvm

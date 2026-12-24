@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `jxsv_rtp_sender` refuses the reserved payload types 72-76 at startup instead of failing on the
+  first packet. The librtp integration needs librtp 0.2.
+
 ## 0.2.0
 
 First public release.
