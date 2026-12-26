@@ -33,7 +33,7 @@ target_link_libraries(your_app PRIVATE jxsv::jxsv)
 After `cmake --install`, `find_package(jxsv 0.2 CONFIG REQUIRED)` provides the same target, and
 `pkg-config jxsv` works for other build systems.
 
-With Swift Package Manager, from Swift 6.0, macOS 13, and iOS 16 on:
+With Swift Package Manager, for Swift 6.0, macOS 13, and iOS 16 or newer:
 
 ```swift
 platforms: [.macOS(.v13), .iOS(.v16)],
@@ -70,7 +70,7 @@ Larger frames are refused, so leave room above the size your encoder aims for.
 
 ## Sending
 
-RFC 9134 puts two boxes in front of each codestream, for what it leaves out, such as the frame rate:
+RFC 9134 puts two boxes in front of each codestream, with details such as the frame rate:
 
 ```c
 const jxsv_picture_segment_metadata metadata = {
@@ -79,7 +79,6 @@ const jxsv_picture_segment_metadata metadata = {
     .frame_rate_denominator = 1,
     .sample_bit_depth = 10,
     .sampling_structure = 0, /* 4:2:2 */
-    .timecode_frames = 1,
     .ppih = ppih, /* profile and level, as in the codestream header */
     .plev = plev,
     .colour_primaries = 1, /* BT.709 */
@@ -167,7 +166,7 @@ or fields. See [how to set up each mode](docs/api.md#slice-mode) and the
 
 ## Reference
 
-[`jxsv.h`](include/jxsv/jxsv.h) documents every function, field, and status.
+[`jxsv.h`](include/jxsv/jxsv.h) has the full API, and [Using the API](docs/api.md) explains it.
 [`examples/roundtrip.c`](examples/roundtrip.c) runs both sides in one program. The
 [requirements](docs/standards/) link each RFC 9134 clause to its code and tests.
 
