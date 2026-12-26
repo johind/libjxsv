@@ -1,8 +1,8 @@
 # libjxsv
 
-Carries JPEG XS video in RTP (RFC 9134), from C, C++, or Swift. libjxsv splits encoded frames into
-RTP payloads, reassembles them on the other side, and detects loss. You bring the codec, the RTP
-stack, and the memory.
+Packetizes and depacketizes JPEG XS video for RTP (RFC 9134), from C, C++, or Swift. libjxsv splits
+encoded frames into RTP payloads, reassembles them on the other side, and detects loss. You bring
+the codec, the RTP stack, and the memory.
 
 ```text
               ┌─────────────── libjxsv ───────────────┐
