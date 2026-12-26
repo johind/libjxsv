@@ -1,9 +1,8 @@
 # libjxsv
 
-A small C17 library that carries JPEG XS video in RTP, following
-[RFC 9134](https://www.rfc-editor.org/rfc/rfc9134). The sender side splits an encoded frame into RTP
-payloads. The receiver side puts them back together and reports what went missing. It never
-allocates memory and keeps no global state.
+Carries JPEG XS video in RTP (RFC 9134), from C, C++, or Swift. libjxsv splits encoded frames into
+RTP payloads, reassembles them on the other side, and detects loss. You bring the codec, the RTP
+stack, and the memory.
 
 ```text
               ┌─────────────── libjxsv ───────────────┐
@@ -13,13 +12,14 @@ allocates memory and keeps no global state.
               └───────────────────────────────────────┘
 ```
 
-It works with any JPEG XS codec and any RTP stack.
+It never allocates and has no global state, so each stream can run on its own thread without locks.
+
 [jpegxs-stream-example](https://github.com/johind/jpegxs-stream-example) is a complete sender and
 receiver up to 2160p50, built with SVT-JPEG-XS and [librtp](https://github.com/johind/librtp).
 
-## Add it to your project
+## Installation
 
-You need a C17 compiler. The header also compiles as C++11.
+Building takes a C17 compiler and no other libraries. Your own code can stay on C99 or C++11.
 
 With CMake 3.25 or newer:
 
@@ -30,12 +30,26 @@ FetchContent_MakeAvailable(libjxsv)
 target_link_libraries(your_app PRIVATE jxsv::jxsv)
 ```
 
-After `cmake --install`, use `find_package(jxsv 0.2 CONFIG REQUIRED)` or `pkg-config jxsv`. With
-Swift Package Manager, depend on this repository and import `Cjxsv`.
+After `cmake --install`, `find_package(jxsv 0.2 CONFIG REQUIRED)` provides the same target, and
+`pkg-config jxsv` works for other build systems.
 
-## Send a frame
+With Swift Package Manager, from Swift 6.0, macOS 13, and iOS 16 on:
 
-Describe the stream once. Sender and receiver use the same configuration.
+```swift
+platforms: [.macOS(.v13), .iOS(.v16)],
+dependencies: [
+    .package(url: "https://github.com/johind/libjxsv.git", .upToNextMinor(from: "0.2.0"))
+],
+targets: [
+    .executableTarget(name: "YourApp", dependencies: [.product(name: "Cjxsv", package: "libjxsv")])
+]
+```
+
+Then `import Cjxsv` and call the same functions as in C.
+
+## Configuration
+
+Sender and receiver describe the stream with the same structure:
 
 ```c
 #include <jxsv/jxsv.h>
@@ -44,46 +58,72 @@ const jxsv_stream_config config = {
     .transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL,
     .packetization_mode = JXSV_PACKETIZATION_CODESTREAM,
     .scan_mode = JXSV_SCAN_PROGRESSIVE,
-    .maximum_payload_size = 1436, /* fits a 1500-byte MTU, with the 4-byte JPEG XS header */
-    .maximum_picture_size = 2 * 1024 * 1024,
-    .maximum_packets = 2048,
+    .maximum_payload_size = 1436,            /* 4-byte JPEG XS header included */
+    .maximum_picture_size = 2 * 1024 * 1024, /* bytes in one encoded frame, boxes included */
+    .maximum_packets = 2048,                 /* packets in one frame */
     .width = 1920,
     .height = 1080,
 };
 ```
 
-RFC 9134 sends a *picture segment*: the codestream behind boxes that say what it cannot, such as
-the frame rate and colorimetry. Build one, then pull payloads until none are left:
+Larger frames are refused, so leave room above the size your encoder aims for.
+
+## Sending
+
+RFC 9134 puts two boxes in front of each codestream, for what it leaves out, such as the frame rate:
 
 ```c
-jxsv_picture_segment_build(&metadata, codestream, codestream_size,
-                           segment, segment_capacity, &segment_size);
+const jxsv_picture_segment_metadata metadata = {
+    .maximum_bitrate_mbps = 250,
+    .frame_rate_numerator = 50,
+    .frame_rate_denominator = 1,
+    .sample_bit_depth = 10,
+    .sampling_structure = 0, /* 4:2:2 */
+    .timecode_frames = 1,
+    .ppih = ppih, /* profile and level, as in the codestream header */
+    .plev = plev,
+    .colour_primaries = 1, /* BT.709 */
+    .transfer_characteristics = 1,
+    .matrix_coefficients = 1,
+};
+size_t segment_size;
+jxsv_status status = jxsv_picture_segment_build(&metadata, codestream, codestream_size,
+                                                segment, segment_capacity, &segment_size);
+```
 
+The result is a picture segment. Pass one per frame to the packetizer and take its payloads:
+
+```c
 jxsv_packetizer packetizer;
-jxsv_packetizer_init(&packetizer, &config, NULL, 0);
+status = jxsv_packetizer_init(&packetizer, &config, NULL, 0); /* once per stream */
 
 const jxsv_frame frame = {{segment, NULL}, {segment_size, 0}};
-jxsv_packetizer_begin_frame(&packetizer, &frame);
+status = jxsv_packetizer_begin_frame(&packetizer, &frame);
 
 jxsv_packetizer_packet out;
 while (jxsv_packetizer_next(&packetizer, &out) == JXSV_STATUS_OK)
 {
-    /* RTP payload: the 4 bytes of out.payload_header, then out.data. */
+    /* The RTP payload is the 4 bytes of out.payload_header, then out.data. */
     send_rtp(out.payload_header, out.data, out.data_size, out.marker);
 }
 ```
 
-## Receive a frame
+`out.data` points into `segment`, so keep the segment unchanged until the frame is sent. For pacing,
+`jxsv_packetizer_frame_packets` returns the frame's packet count.
 
-Give the depacketizer its storage, then push each payload in sequence-number order:
+## Receiving
+
+Push payloads in sequence-number order, after any reordering:
 
 ```c
-static jxsv_fragment fragments[2048];      /* maximum_packets */
-static uint8_t bytes[2 * 1024 * 1024];     /* maximum_picture_size */
+static jxsv_fragment fragments[2048];  /* maximum_packets */
+static uint8_t bytes[2 * 1024 * 1024]; /* maximum_picture_size */
 
 jxsv_depacketizer depacketizer;
-jxsv_depacketizer_init(&depacketizer, &config, fragments, 2048, bytes, sizeof(bytes), NULL, 0);
+jxsv_status status = jxsv_depacketizer_init(&depacketizer, &config, fragments, 2048,
+                                            bytes, sizeof(bytes), NULL, 0);
 
+/* For each RTP packet: */
 const jxsv_depacketizer_packet in = {payload, payload_size, sequence_number, timestamp, marker};
 jxsv_depacketizer_result result;
 if (jxsv_depacketizer_push(&depacketizer, &in, &result) == JXSV_STATUS_COMPLETE)
@@ -92,25 +132,54 @@ if (jxsv_depacketizer_push(&depacketizer, &in, &result) == JXSV_STATUS_COMPLETE)
 }
 ```
 
-After a loss, the depacketizer drops the damaged frame and picks up at the next one by itself.
+Every length is checked, so payloads can come straight from the network. After a loss, the
+depacketizer drops the damaged frame and resumes at the next one by itself.
+[Using the API](docs/api.md#loss-and-errors) explains each status.
 
-[`examples/roundtrip.c`](examples/roundtrip.c) runs both sides in one small program.
+## SDP
 
-## Documentation
+libjxsv also reads and writes the JPEG XS parameters in an SDP `a=fmtp` line:
 
-- [Using the API](docs/api.md): buffer sizes, loss handling, interlaced video, slice mode, and SDP.
-- [Capabilities](docs/capabilities.md): supported modes, limits, and interoperability results.
-- [`jxsv.h`](include/jxsv/jxsv.h): every function, field, and status.
-- [Requirements](docs/standards/): each RFC 9134 clause with its code and tests.
+```c
+jxsv_media_parameters parameters;
+jxsv_media_fault fault;
+if (jxsv_media_parameters_parse(fmtp, fmtp_size, &parameters, &fault) != JXSV_STATUS_OK)
+{
+    report_error(fmtp + fault.offset, fault.size); /* the entry at fault */
+}
+```
 
-## Test
+`jxsv_media_parameters_validate` checks them against your `config` and `metadata`.
+
+## Modes
+
+libjxsv implements every mode of RFC 9134:
+
+| Transmission | Packetization | Tested with |
+| --- | --- | --- |
+| Sequential | Codestream, as above | GStreamer, progressive video, both directions |
+| Sequential | Slice: each slice starts a new packet | libjxsv only |
+| Out of order | Slice | libjxsv only |
+
+All carry progressive, interlaced, and PsF video, and the depacketizer always returns whole frames
+or fields. See [how to set up each mode](docs/api.md#slice-mode) and the
+[limits](docs/capabilities.md), including two unsupported codestream features.
+
+## Reference
+
+[`jxsv.h`](include/jxsv/jxsv.h) documents every function, field, and status.
+[`examples/roundtrip.c`](examples/roundtrip.c) runs both sides in one program. The
+[requirements](docs/standards/) link each RFC 9134 clause to its code and tests.
+
+## Testing
 
 ```sh
 make check
 ```
 
-With librtp checked out next to this repository, this also builds `jxsv_rtp_sender`, which streams a
-`.jxs` file over UDP. [AGENTS.md](AGENTS.md) covers contributing.
+This runs the tests, clang-format, and clang-tidy. With librtp checked out next to this repository,
+it also builds `jxsv_rtp_sender`, which streams a `.jxs` file over UDP. See [AGENTS.md](AGENTS.md)
+to contribute.
 
 ## Status
 
