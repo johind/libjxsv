@@ -69,7 +69,7 @@ one that completes a frame:
 | --- | --- |
 | `JXSV_STATUS_OK` | Nothing |
 | `JXSV_STATUS_PACKET_LOSS` | Sequence numbers are missing |
-| `JXSV_STATUS_DISCONTINUITY` | A frame ended early or is missing without a gap, or the sequence jumped back |
+| `JXSV_STATUS_DISCONTINUITY` | A frame ended early or is missing without a gap, or the sequence jumped back, as a gap of 32768 packets or more also appears to |
 
 An incident drops the frame that was in progress. Count incidents and failed pushes to count losses.
 

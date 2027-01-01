@@ -212,6 +212,7 @@ void jxsv_fuzz_depacketizer_input(const uint8_t *data, size_t size)
     jxsv_depacketizer depacketizer;
     jxsv_depacketizer_result result = {0};
     size_t sent = 0u;
+    size_t lost = 0u;
     size_t offset;
     uint32_t timestamp = UINT32_MAX - 1000u;
     uint16_t sequence;
@@ -242,6 +243,7 @@ void jxsv_fuzz_depacketizer_input(const uint8_t *data, size_t size)
     for (offset = 3u; offset < size; ++offset)
     {
         const size_t argument = data[offset] >> 3u;
+        const size_t losing = argument == 31u ? field.count - field.next : 1u;
         stream_packet *const packet = &field.packets[field.next];
         int last;
 
@@ -256,9 +258,15 @@ void jxsv_fuzz_depacketizer_input(const uint8_t *data, size_t size)
                 field.next = field.count;
                 break;
             }
+            /* A gap of half the sequence numbers or more looks like a jump back. */
+            if (lost + losing >= 0x8000u)
+            {
+                continue;
+            }
+            lost += losing;
             field.damaged = 1u;
-            sequence = (uint16_t)(sequence + (argument == 31u ? field.count - field.next : 1u));
-            field.next = argument == 31u ? field.count : field.next + 1u;
+            sequence = (uint16_t)(sequence + losing);
+            field.next += losing;
             break;
         case 5u: /* An old packet again. */
             if (sent != 0u)

@@ -70,7 +70,8 @@ typedef enum jxsv_status
     /* Not an error: a packet the field in progress already holds. */
     JXSV_STATUS_DUPLICATE_PACKET,
     /* A frame that ended early or does not follow the one before it, without a sequence number gap,
-     * or a large backward jump. Only as an incident. */
+     * or a large backward jump. A gap of 32768 packets or more looks like one. Only as an
+     * incident. */
     JXSV_STATUS_DISCONTINUITY,
     /* Values that contradict declared or earlier ones. */
     JXSV_STATUS_METADATA_MISMATCH,
@@ -225,9 +226,8 @@ jxsv_picture_segment_size(const jxsv_picture_segment_metadata *metadata, size_t 
                           size_t *picture_segment_size);
 /* Writes the boxes and then the codestream. The codestream may lie in the output, which then
  * overwrites it; at the end of the picture segment, whose size jxsv_picture_segment_size gives, it
- * need not move. Like the parser, the packetizer, and the
- * depacketizer, this checks the boxes and the codestream structure that payload mapping reads, not
- * whether the codestream conforms. */
+ * need not move. Like the parser, the packetizer, and the depacketizer, this checks the boxes and
+ * the codestream structure that payload mapping reads, not whether the codestream conforms. */
 JXSV_API JXSV_NODISCARD jxsv_status jxsv_picture_segment_build(
     const jxsv_picture_segment_metadata *metadata, const uint8_t *codestream,
     size_t codestream_size, uint8_t *output, size_t output_capacity, size_t *written);
