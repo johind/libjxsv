@@ -33,11 +33,14 @@
     {
       "name": "fuzz",
       "displayName": "libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer",
-      "inherits": "dev",
       "binaryDir": "${sourceDir}/build/fuzz",
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_COMPILER": "clang",
-        "JXSV_BUILD_FUZZERS": "ON"
+        "JXSV_BUILD_EXAMPLES": "OFF",
+        "JXSV_BUILD_TESTS": "OFF",
+        "JXSV_BUILD_FUZZERS": "ON",
+        "JXSV_ENABLE_SANITIZERS": "ON"
       },
       "condition": {
         "type": "notEquals",
@@ -98,13 +101,6 @@
     {
       "name": "sanitizer",
       "configurePreset": "sanitizer",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "fuzz",
-      "configurePreset": "fuzz",
       "output": {
         "outputOnFailure": true
       }

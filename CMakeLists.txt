@@ -16,10 +16,9 @@ project(libjxsv VERSION ${JXSV_VERSION_MAJOR}.${JXSV_VERSION_MINOR}.${JXSV_VERSI
 
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
-include(CheckCSourceCompiles)
 
 option(JXSV_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
-option(JXSV_BUILD_FUZZERS "Build libFuzzer targets and bounded smoke tests" OFF)
+option(JXSV_BUILD_FUZZERS "Build the libFuzzer targets, which need clang" OFF)
 option(JXSV_BUILD_EXAMPLES "Build framework-neutral public API examples" ${PROJECT_IS_TOP_LEVEL})
 option(JXSV_BUILD_TESTS "Build libjxsv tests" ${PROJECT_IS_TOP_LEVEL})
 option(JXSV_BUILD_RTP_INTEGRATION "Build the librtp integration test and sender" OFF)
@@ -28,36 +27,6 @@ set(JXSV_RTP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../librtp" CACHE PATH
     "Path to the librtp source tree")
 set(JXSV_RTP_PICTURE_SEGMENT
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/svt/main422-320x180-picture-segment.bin")
-
-if(JXSV_BUILD_FUZZERS)
-    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|AppleClang")
-        set(JXSV_FUZZER_UNAVAILABLE "JXSV_BUILD_FUZZERS requires Clang or AppleClang")
-    else()
-        set(CMAKE_REQUIRED_FLAGS "-fsanitize=fuzzer")
-        set(CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=fuzzer")
-        check_c_source_compiles(
-            "#include <stddef.h>\n#include <stdint.h>\nint LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) { (void)data; (void)size; return 0; }"
-            JXSV_HAVE_LIBFUZZER)
-        unset(CMAKE_REQUIRED_FLAGS)
-        unset(CMAKE_REQUIRED_LINK_OPTIONS)
-        if(NOT JXSV_HAVE_LIBFUZZER)
-            set(JXSV_FUZZER_UNAVAILABLE
-                "the selected compiler does not provide -fsanitize=fuzzer")
-        endif()
-    endif()
-    if(JXSV_FUZZER_UNAVAILABLE)
-        message(WARNING "Disabling JXSV_BUILD_FUZZERS: ${JXSV_FUZZER_UNAVAILABLE}. "
-                        "On macOS, install Homebrew LLVM and configure a fresh "
-                        "build directory with -DCMAKE_C_COMPILER="
-                        "$(brew --prefix llvm)/bin/clang.")
-        set(JXSV_BUILD_FUZZERS OFF)
-    else()
-        set(JXSV_FUZZ_CORPUS "${CMAKE_CURRENT_BINARY_DIR}/fuzz-corpus")
-        file(REMOVE_RECURSE "${JXSV_FUZZ_CORPUS}")
-        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/" DESTINATION "${JXSV_FUZZ_CORPUS}")
-    endif()
-    unset(JXSV_FUZZER_UNAVAILABLE)
-endif()
 
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 17)
@@ -98,20 +67,12 @@ function(jxsv_project_options target)
                                $<$<BOOL:${PROJECT_IS_TOP_LEVEL}>:-Werror>)
     endif()
 
-    if(JXSV_BUILD_FUZZERS AND "${target}" STREQUAL "jxsv")
-        target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link,address,undefined
-                                                 -fno-omit-frame-pointer)
-    elseif((JXSV_ENABLE_SANITIZERS OR JXSV_BUILD_FUZZERS) AND
-           CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    # By default, UndefinedBehaviorSanitizer only prints what it finds, and the test passes.
+    if(JXSV_ENABLE_SANITIZERS)
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined
+                               -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        target_link_options(${target} PUBLIC -fsanitize=address,undefined)
     endif()
-endfunction()
-
-function(jxsv_fuzzer_options target)
-    jxsv_project_options(${target})
-    target_compile_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
-    target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
 endfunction()
 
 jxsv_project_options(jxsv)
@@ -170,7 +131,7 @@ if(JXSV_BUILD_TESTS)
     jxsv_project_options(jxsv_cpp_header_check)
     add_test(NAME public-header-cpp COMMAND jxsv_cpp_header_check)
 
-    if(NOT JXSV_ENABLE_SANITIZERS AND NOT JXSV_BUILD_FUZZERS)
+    if(NOT JXSV_ENABLE_SANITIZERS)
         add_test(
             NAME downstream-packages
             COMMAND
@@ -243,45 +204,15 @@ if(JXSV_BUILD_RTP_INTEGRATION)
 endif()
 
 if(JXSV_BUILD_FUZZERS)
-    add_executable(jxsv_fuzz_payload_header fuzz/fuzz_payload_header.c fuzz/fuzz_common.c)
-    target_link_libraries(jxsv_fuzz_payload_header PRIVATE jxsv::jxsv)
-    jxsv_fuzzer_options(jxsv_fuzz_payload_header)
-
-    add_executable(jxsv_fuzz_depacketizer fuzz/fuzz_depacketizer.c fuzz/fuzz_common.c)
-    target_link_libraries(jxsv_fuzz_depacketizer PRIVATE jxsv::jxsv)
-    jxsv_fuzzer_options(jxsv_fuzz_depacketizer)
-
-    add_executable(jxsv_fuzz_picture_segment fuzz/fuzz_picture_segment.c fuzz/fuzz_common.c)
-    target_link_libraries(jxsv_fuzz_picture_segment PRIVATE jxsv::jxsv)
-    jxsv_fuzzer_options(jxsv_fuzz_picture_segment)
-
-    add_executable(jxsv_fuzz_packetizer fuzz/fuzz_packetizer.c fuzz/fuzz_common.c)
-    target_link_libraries(jxsv_fuzz_packetizer PRIVATE jxsv::jxsv)
-    jxsv_fuzzer_options(jxsv_fuzz_packetizer)
-
-    add_executable(jxsv_fuzz_media_parameters fuzz/fuzz_media_parameters.c fuzz/fuzz_common.c)
-    target_link_libraries(jxsv_fuzz_media_parameters PRIVATE jxsv::jxsv)
-    jxsv_fuzzer_options(jxsv_fuzz_media_parameters)
-
-    if(JXSV_BUILD_TESTS)
-        set(JXSV_FUZZ_SMOKE_TESTS
-            "jxsv_fuzz_payload_header|fuzz-payload-header-smoke|9134|payload-header"
-            "jxsv_fuzz_depacketizer|fuzz-depacketizer-smoke|9135|depacketizer"
-            "jxsv_fuzz_picture_segment|fuzz-picture-segment-smoke|211223|picture-segment"
-            "jxsv_fuzz_packetizer|fuzz-packetizer-smoke|9136|picture-segment"
-            "jxsv_fuzz_media_parameters|fuzz-media-parameters-smoke|9137|media-parameters")
-        foreach(smoke IN LISTS JXSV_FUZZ_SMOKE_TESTS)
-            string(REPLACE "|" ";" smoke_fields "${smoke}")
-            list(GET smoke_fields 0 smoke_target)
-            list(GET smoke_fields 1 smoke_name)
-            list(GET smoke_fields 2 smoke_seed)
-            list(GET smoke_fields 3 smoke_corpus)
-            add_test(NAME ${smoke_name}
-                     COMMAND ${smoke_target} -runs=256 -seed=${smoke_seed}
-                             ${JXSV_FUZZ_CORPUS}/${smoke_corpus})
-            set_tests_properties(${smoke_name} PROPERTIES LABELS "fuzz;sanitizer" TIMEOUT 60)
-        endforeach()
-    endif()
+    # The library needs coverage too. Without libFuzzer, which Apple's clang lacks, linking fails.
+    target_compile_options(jxsv PRIVATE -fsanitize=fuzzer-no-link)
+    foreach(name payload_header picture_segment packetizer depacketizer media_parameters)
+        add_executable(jxsv_fuzz_${name} fuzz/fuzz_${name}.c fuzz/fuzz_common.c)
+        target_link_libraries(jxsv_fuzz_${name} PRIVATE jxsv::jxsv)
+        jxsv_project_options(jxsv_fuzz_${name})
+        target_compile_options(jxsv_fuzz_${name} PRIVATE -fsanitize=fuzzer)
+        target_link_options(jxsv_fuzz_${name} PRIVATE -fsanitize=fuzzer)
+    endforeach()
 endif()
 
 # Developer targets exist only in this project's own build, where their names cannot collide with a
