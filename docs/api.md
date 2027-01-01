@@ -157,6 +157,8 @@ from a later edition. An answerer must reject an offer with a value it does not 
 §8.2).
 
 `profile` is the same code as `ppih`, `level` the high byte of `plev`, and `sublevel` its low byte.
+To compare an SDP with metadata you build yourself, set `ppih` and `plev` there too: building a
+picture segment ignores them, but `jxsv_media_parameters_compare` does not.
 
 `jxsv_media_parameters_compare` cannot tell `KEY` from `YCbCr-4:2:2`: the boxes are the same. A
 `component_count` of 1 in the codestream header does.
