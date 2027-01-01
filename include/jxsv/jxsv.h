@@ -200,8 +200,9 @@ typedef struct jxsv_picture_segment_metadata
     uint8_t timecode_minutes;
     uint8_t timecode_seconds;
     uint8_t timecode_frames;
-    /* jxpl, which repeats the codestream's profile and level. Parsing only; the builder takes them
-     * from the codestream. */
+    /* jxpl, which repeats the codestream's profile and level. The builder ignores them and takes
+     * both from the codestream. jxsv_media_parameters_compare reads them, and 0 is the code for
+     * unrestricted there, so a sender that compares its SDP with its metadata sets them too. */
     uint16_t ppih;
     uint16_t plev;
     uint16_t colour_primaries;

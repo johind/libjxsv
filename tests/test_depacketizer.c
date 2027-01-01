@@ -89,7 +89,7 @@ static int make_sliced_frame(sent_frame *frame, jxsv_transmission_mode transmiss
     return 0;
 }
 
-typedef struct receiver
+typedef struct test_receiver
 {
     jxsv_depacketizer depacketizer;
     jxsv_fragment fragments[PACKET_CAPACITY];
@@ -97,9 +97,9 @@ typedef struct receiver
     uint8_t reassembly[TEST_SEGMENT_CAPACITY];
     jxsv_depacketizer_result result;
     uint16_t sequence; /* Of the next packet sent. */
-} receiver;
+} test_receiver;
 
-static int open_receiver(receiver *receiver, const jxsv_stream_config *config)
+static int open_receiver(test_receiver *receiver, const jxsv_stream_config *config)
 {
     memset(receiver, 0, sizeof(*receiver));
     CHECK(jxsv_depacketizer_init(&receiver->depacketizer, config, receiver->fragments,
@@ -109,7 +109,7 @@ static int open_receiver(receiver *receiver, const jxsv_stream_config *config)
     return 0;
 }
 
-static jxsv_status push_at(receiver *receiver, const jxsv_packetizer_packet *packet,
+static jxsv_status push_at(test_receiver *receiver, const jxsv_packetizer_packet *packet,
                            uint16_t sequence, uint32_t timestamp)
 {
     uint8_t payload[JXSV_PAYLOAD_HEADER_SIZE + TEST_SEGMENT_CAPACITY];
@@ -126,7 +126,7 @@ static jxsv_status push_at(receiver *receiver, const jxsv_packetizer_packet *pac
     return jxsv_depacketizer_push(&receiver->depacketizer, &received, &receiver->result);
 }
 
-static jxsv_status push(receiver *receiver, const jxsv_packetizer_packet *packet,
+static jxsv_status push(test_receiver *receiver, const jxsv_packetizer_packet *packet,
                         uint32_t timestamp)
 {
     return push_at(receiver, packet, receiver->sequence++, timestamp);
@@ -138,7 +138,7 @@ static jxsv_status push(receiver *receiver, const jxsv_packetizer_packet *packet
 
 /* Sends packets first to last - 1 of a frame and expects each to give one status and no incident.
  */
-static int send_range(receiver *receiver, const sent_frame *frame, size_t first, size_t last,
+static int send_range(test_receiver *receiver, const sent_frame *frame, size_t first, size_t last,
                       uint32_t timestamp, jxsv_status expected)
 {
     for (; first < last; ++first)
@@ -151,7 +151,7 @@ static int send_range(receiver *receiver, const sent_frame *frame, size_t first,
 
 /* Sends one whole field and returns the last push's status, or the first before the marker that is
  * not IN_PROGRESS. *incident keeps the first push's. */
-static jxsv_status send_field(receiver *receiver, const sent_frame *frame, uint8_t field,
+static jxsv_status send_field(test_receiver *receiver, const sent_frame *frame, uint8_t field,
                               uint32_t timestamp, jxsv_status *incident)
 {
     jxsv_status status = JXSV_STATUS_INVALID_ARGUMENT;
@@ -188,7 +188,7 @@ static jxsv_status send_field(receiver *receiver, const sent_frame *frame, uint8
     } while (0)
 
 /* The result is the field as it was sent. */
-static int holds_field(const receiver *receiver, const sent_frame *frame, uint8_t field,
+static int holds_field(const test_receiver *receiver, const sent_frame *frame, uint8_t field,
                        uint32_t timestamp)
 {
     const jxsv_depacketizer_result *const result = &receiver->result;
@@ -240,7 +240,7 @@ static int test_roundtrip(void)
     };
     const jxsv_mastering_display display = test_mastering_display();
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t mode;
     size_t variant;
 
@@ -307,7 +307,7 @@ static int test_roundtrip(void)
 static int test_init_and_reset(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     jxsv_depacketizer depacketizer = {0};
     jxsv_stream_config config = test_config(JXSV_TRANSMISSION_SEQUENTIAL,
                                             JXSV_PACKETIZATION_CODESTREAM, JXSV_SCAN_PROGRESSIVE);
@@ -353,7 +353,7 @@ static int test_init_and_reset(void)
 static int test_push_arguments(void)
 {
     static const uint8_t payload[JXSV_PAYLOAD_HEADER_SIZE + 1u] = {0x80u, 0u, 0u, 0u, 1u};
-    static receiver receiver;
+    static test_receiver receiver;
     const jxsv_stream_config config = test_config(
         JXSV_TRANSMISSION_SEQUENTIAL, JXSV_PACKETIZATION_CODESTREAM, JXSV_SCAN_PROGRESSIVE);
     const jxsv_depacketizer uninitialized = {0};
@@ -388,7 +388,7 @@ static int test_push_arguments(void)
 static int test_empty_packets(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     jxsv_depacketizer_packet empty = {.payload = NULL, .payload_size = 0u, .timestamp = 10u};
     jxsv_packetizer_packet header_only;
     size_t index;
@@ -460,7 +460,7 @@ static int test_second_field(void)
     };
     static sent_frame first;
     static sent_frame second;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index)
@@ -485,7 +485,7 @@ static int test_second_field(void)
 static int test_lone_second_field(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t mode;
 
     for (mode = 0u; mode < 2u; ++mode)
@@ -514,7 +514,7 @@ static int test_lone_second_field(void)
 static int test_first_field_where_second_belongs(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
 
     CHECK(make_frame(&frame, JXSV_SCAN_INTERLACED, 0u) == 0);
     CHECK(open_receiver(&receiver, &frame.config) == 0);
@@ -546,7 +546,7 @@ static int test_frame_succession(void)
     };
     static sent_frame first;
     static sent_frame second;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     CHECK(make_frame(&first, JXSV_SCAN_PROGRESSIVE, 31u) == 0);
@@ -581,7 +581,7 @@ static int test_field_box_mismatch(void)
         {&display, &display}, {&display, &brighter}, {&display, NULL}, {NULL, &display}};
     static sent_frame first;
     static sent_frame second;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     brighter.maximum_content_light_level = 1001u;
@@ -622,7 +622,7 @@ static int test_field_box_mismatch(void)
 static int test_packet_loss(void)
 {
     static sent_frame frames[3];
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     for (index = 0u; index < 3u; ++index)
@@ -654,7 +654,7 @@ static int test_packet_loss(void)
 static int test_one_packet_field_after_loss(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
 
     CHECK(make_frame(&frame, JXSV_SCAN_PROGRESSIVE, 0u) == 0);
     CHECK(packetize(&frame, JXSV_PAYLOAD_HEADER_SIZE + TEST_SEGMENT_CAPACITY, 0u) == 0 &&
@@ -671,7 +671,7 @@ static int test_one_packet_field_after_loss(void)
 static int test_join_mid_frame(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
 
     CHECK(make_frame(&frame, JXSV_SCAN_PROGRESSIVE, 0u) == 0);
     CHECK(open_receiver(&receiver, &frame.config) == 0);
@@ -698,7 +698,7 @@ static int test_sequence_windows(void)
         {UINT16_MAX, JXSV_STATUS_OK, 1u},
     };
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     CHECK(make_frame(&frame, JXSV_SCAN_PROGRESSIVE, 0u) == 0);
@@ -732,7 +732,7 @@ static int test_sequence_windows(void)
 static int test_late_copies(void)
 {
     static sent_frame frames[4];
-    static receiver receiver;
+    static test_receiver receiver;
     size_t field_packets;
     size_t sent;
 
@@ -773,7 +773,7 @@ static int test_late_copies(void)
 static int test_frame_cut_short(void)
 {
     static sent_frame frames[3];
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     for (index = 0u; index < 3u; ++index)
@@ -805,7 +805,7 @@ static int test_frame_cut_short(void)
 static int test_repeated_position(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t mode;
 
     for (mode = 0u; mode < 2u; ++mode)
@@ -828,7 +828,7 @@ static int test_repeated_position(void)
 static int test_arbitrary_resynchronization(void)
 {
     static sent_frame frames[4];
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     for (index = 0u; index < 4u; ++index)
@@ -871,7 +871,7 @@ static int test_payload_header_against_stream(void)
 {
     static sent_frame frame;
     static sent_frame sliced;
-    static receiver receiver;
+    static test_receiver receiver;
     jxsv_packetizer_packet altered;
 
     CHECK(make_frame(&frame, JXSV_SCAN_PROGRESSIVE, 0u) == 0);
@@ -940,7 +940,7 @@ static int test_counter_limits(void)
         {JXSV_PACKETIZATION_SLICE, 2046u, 3u, 0u, 0u, 0u},
         {JXSV_PACKETIZATION_SLICE, 2047u, 3u, 1u, 0u, 0u},
     };
-    static receiver receiver;
+    static test_receiver receiver;
     size_t index;
 
     for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index)
@@ -971,7 +971,7 @@ static int test_counter_limits(void)
 static int test_storage_limits(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t variant;
 
     CHECK(make_frame(&frame, JXSV_SCAN_PROGRESSIVE, 0u) == 0);
@@ -1001,7 +1001,7 @@ static int test_malformed_slice_fields(void)
     static sent_frame frame;
     static sent_frame next;
     static sent_frame altered;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t mode;
 
     for (mode = 0u; mode < 2u; ++mode)
@@ -1102,7 +1102,7 @@ static int test_metadata_mismatches(void)
     };
     static const jxsv_scan_mode scans[] = {JXSV_SCAN_PROGRESSIVE, JXSV_SCAN_INTERLACED};
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     size_t scan;
     size_t index;
 
@@ -1145,7 +1145,7 @@ static int test_metadata_mismatches(void)
 static int test_value_failures(void)
 {
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     const jxsv_depacketizer_result *const result = &receiver.result;
     size_t mode;
 
@@ -1240,7 +1240,7 @@ static int test_optional_box_values(void)
     static const size_t offsets[] = {50u, 64u, 103u};
     static const uint8_t values[] = {3u, 0xffu, 1u};
     static sent_frame frame;
-    static receiver receiver;
+    static test_receiver receiver;
     const jxsv_depacketizer_result *const result = &receiver.result;
     uint8_t built[TEST_SEGMENT_CAPACITY];
     jxsv_picture_segment_metadata metadata;
