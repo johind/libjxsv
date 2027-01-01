@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-Not released yet. The configuration, the packetizer, and the depacketizer's result have a new API.
+The configuration, the packetizer, and the depacketizer's result have a new API.
 
 Sending:
 
