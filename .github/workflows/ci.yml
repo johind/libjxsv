@@ -50,4 +50,18 @@ jobs:
       # Provides clang-tidy and libFuzzer, which Apple's tools leave out.
       - run: brew install llvm
       - run: make check fuzz
-      - run: swift build
+      - run: swift test
+
+  windows:
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [dev, shared]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: libjxsv
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - run: ctest --preset ${{ matrix.preset }}
