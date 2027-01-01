@@ -10,8 +10,9 @@ its profile and level is for an encoder or an analyzer to judge.
 
 ## Rules
 
-- No allocation, no global state, no printing. Every function returns a status, and an error
-  publishes no new result. `incident` in the depacketizer's result is the one exception.
+- No allocation, no global state, no printing. Every function but `jxsv_media_parameters_equal`
+  returns a status, and an error publishes no new result. `incident` in the depacketizer's result is
+  the one exception.
 - On loss, the depacketizer drops the frame in progress and resynchronizes by itself. Extend
   `tests/test_depacketizer.c` with any change to that logic.
 - `src/internal.h` holds what the source files share. It is not installed.

@@ -18,7 +18,7 @@ Sending:
 - Add `jxsv_codestream_header_parse` for the size, components, bit depth, subsampling, slice count,
   profile, and level of a codestream.
 - Add `jxsv_packetizer_cancel_frame`.
-- `jxsv_picture_segment_build` works in place.
+- `jxsv_picture_segment_build` accepts a codestream that lies in the output.
 
 Receiving:
 
@@ -46,16 +46,19 @@ SDP:
 - **Breaking:** A profile, level, or other name that libjxsv does not know no longer fails the line.
   Its parameter is in `unrecognized`.
 - **Breaking:** A `width` or `height` of 0 and a `rate` other than 90000 return
-  `JXSV_STATUS_FIELD_OUT_OF_RANGE`, as other numbers out of range do.
+  `JXSV_STATUS_FIELD_OUT_OF_RANGE`, as other numbers out of range do, also in parameters built in
+  code.
 - `jxsv_media_parameters_equal` treats a parameter left out as its default.
-- Comparing tells `YCbCr`, `CLYCbCr`, and `ICtCp` apart by the matrix coefficients, accepts BT.601
-  for 525 and 625 lines, and refuses constant luminance for BT.2100.
+- Comparing tells `RGB`, `YCbCr`, `CLYCbCr`, and `ICtCp` apart by the matrix coefficients, accepts
+  BT.601 for 525 and 625 lines, and refuses constant luminance for BT.2100. It also compares
+  `interlace` with the metadata, and refuses an invalid config.
 - Add the profile `TDC444.12`.
 
 Everything else:
 
 - **Breaking:** `jxsv_picture_segment_check` is gone. libjxsv no longer checks profiles and levels.
-- GCC, Clang, and Swift warn when a returned status is ignored.
+- GCC, Clang, and Swift warn when a returned status is ignored, except that of
+  `jxsv_packetizer_cancel_frame` and `jxsv_depacketizer_reset`.
 - A shared library that links a static libjxsv no longer exports its functions.
 - `jxsv_rtp_sender` is a short example that sends one progressive picture segment, without the
   command-line options. The librtp integration needs librtp 0.2.

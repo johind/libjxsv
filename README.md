@@ -132,7 +132,7 @@ if (status == JXSV_STATUS_COMPLETE)
 }
 if (result.incident != JXSV_STATUS_OK)
 {
-    report_loss(result.incident); /* an earlier frame was dropped */
+    report_loss(result.incident); /* an earlier frame was dropped; a failed push drops one too */
 }
 ```
 

@@ -15,8 +15,8 @@ Each stream needs its own buffers:
 | Out-of-order transmission | As many bytes again for the depacketizer |
 
 The depacketizer holds one progressive frame or one field at a time, and its storage is the limit
-for both. `jxsv_picture_segment_build` also works in place, with the codestream already at the end
-of the output.
+for both. The codestream may lie in the output of `jxsv_picture_segment_build`, best at its end,
+where it need not move.
 
 Use each packetizer and depacketizer from one thread at a time.
 
@@ -62,8 +62,8 @@ The return value says what became of this packet:
 The last three drop the frame in progress, except for `JXSV_STATUS_INVALID_ARGUMENT`, which changes
 nothing.
 
-`result.incident` says what the packet revealed about the ones before it. It is set by every push
-except one that returns `JXSV_STATUS_INVALID_ARGUMENT`, also by one that completes a frame:
+`result.incident` says what the packet revealed about the ones before it. Every push sets it, also
+one that completes a frame:
 
 | Incident | Meaning |
 | --- | --- |
