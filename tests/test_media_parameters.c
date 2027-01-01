@@ -36,7 +36,7 @@ static int test_parse_and_serialize(void)
           parameters.transmode == 0u && parameters.profile == 0x1500u &&
           parameters.level == 0x10u && parameters.sublevel == 0x04u &&
           parameters.sampling == JXSV_MEDIA_SAMPLING_YCBCR_422 &&
-          parameters.colorimetry == JXSV_MEDIA_COLOR_BT709 &&
+          parameters.colorimetry == JXSV_MEDIA_COLORIMETRY_BT709 &&
           parameters.range == JXSV_MEDIA_RANGE_FULL);
     CHECK(jxsv_media_parameters_serialize(&parameters, output, sizeof(output), &written) ==
           JXSV_STATUS_OK);
@@ -96,16 +96,17 @@ static int test_420_sampling_structure(void)
         .width = 16u,
         .height = 16u,
     };
-    jxsv_picture_segment_metadata metadata = {.sample_bit_depth = 10u, .sampling_structure = 3u};
+    jxsv_picture_segment_metadata metadata = {.sample_bit_depth = 10u,
+                                              .sampling_structure = JXSV_SAMPLING_YCBCR_420};
     uint32_t mismatches = 0u;
 
     CHECK(jxsv_media_parameters_parse(declared, sizeof(declared) - 1u, &parameters, NULL) ==
           JXSV_STATUS_OK);
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_OK &&
           mismatches == 0u);
-    metadata.sampling_structure = 7u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    metadata.sampling_structure = (jxsv_sampling_structure)7;
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           mismatches == JXSV_MEDIA_SAMPLING);
     return 0;
@@ -123,16 +124,17 @@ static int test_key_sampling_structure(void)
         .width = 16u,
         .height = 16u,
     };
-    jxsv_picture_segment_metadata metadata = {.sample_bit_depth = 8u, .sampling_structure = 0u};
+    jxsv_picture_segment_metadata metadata = {.sample_bit_depth = 8u,
+                                              .sampling_structure = JXSV_SAMPLING_YCBCR_422};
     uint32_t mismatches = 0u;
 
     CHECK(jxsv_media_parameters_parse(declared, sizeof(declared) - 1u, &parameters, NULL) ==
           JXSV_STATUS_OK);
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_OK &&
           mismatches == 0u);
-    metadata.sampling_structure = 1u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    metadata.sampling_structure = JXSV_SAMPLING_YCBCR_444;
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           mismatches == JXSV_MEDIA_SAMPLING);
     return 0;
@@ -146,22 +148,13 @@ static int test_validation(void)
         "segmented;sampling=YCbCr-4:2:2;colorimetry=BT709;TCS=SDR;RANGE=NARROW";
     jxsv_media_parameters parameters;
     jxsv_stream_config config = {
-        JXSV_TRANSMISSION_ARBITRARY,
-        JXSV_PACKETIZATION_SLICE,
-        JXSV_SCAN_PSF,
-        1400u,
-        4096u,
-        64u,
-        8u,
-        16u,
-        16u,
-        0u,
+        JXSV_TRANSMISSION_ARBITRARY, JXSV_PACKETIZATION_SLICE, JXSV_SCAN_PSF, 16u, 16u,
     };
     jxsv_picture_segment_metadata metadata = {
         .maximum_bitrate_mbps = 250u,
         .frame_rate_numerator = 25u,
         .frame_rate_denominator = 1u,
-        .interlace_mode = 1u,
+        .interlaced = 1u,
         .sample_bit_depth = 10u,
         .ppih = 0x1500u,
         .plev = 0x1004u,
@@ -173,67 +166,62 @@ static int test_validation(void)
 
     CHECK(jxsv_media_parameters_parse(source, sizeof(source) - 1u, &parameters, NULL) ==
           JXSV_STATUS_OK);
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_OK &&
           mismatches == 0u);
     config.width = 17u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           (mismatches & JXSV_MEDIA_WIDTH) != 0u);
     config.width = 16u;
-    metadata.sampling_structure = 1u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    metadata.sampling_structure = JXSV_SAMPLING_YCBCR_444;
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           (mismatches & JXSV_MEDIA_SAMPLING) != 0u);
-    metadata.sampling_structure = 0u;
+    metadata.sampling_structure = JXSV_SAMPLING_YCBCR_422;
     config.transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           (mismatches & JXSV_MEDIA_TRANSMODE) != 0u);
     config.transmission_mode = JXSV_TRANSMISSION_ARBITRARY;
     config.packetization_mode = JXSV_PACKETIZATION_CODESTREAM;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           (mismatches & JXSV_MEDIA_PACKETMODE) != 0u);
     config.packetization_mode = JXSV_PACKETIZATION_SLICE;
     parameters.present &= ~(uint32_t)JXSV_MEDIA_RANGE;
     metadata.full_range = 1u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           mismatches == JXSV_MEDIA_RANGE);
-    parameters.colorimetry = JXSV_MEDIA_COLOR_UNSPECIFIED;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    parameters.colorimetry = JXSV_MEDIA_COLORIMETRY_UNSPECIFIED;
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_OK &&
           mismatches == 0u);
     metadata.full_range = 0u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           mismatches == JXSV_MEDIA_RANGE);
     return 0;
 }
 
 static int expect_colour(const char *source, uint16_t primaries, uint16_t transfer, uint16_t matrix,
-                         uint8_t sampling, uint32_t expected_mismatches)
+                         unsigned int sampling, uint32_t expected_mismatches)
 {
     jxsv_media_parameters parameters;
     const jxsv_stream_config config = {
         JXSV_TRANSMISSION_SEQUENTIAL,
         JXSV_PACKETIZATION_CODESTREAM,
         JXSV_SCAN_PROGRESSIVE,
-        1400u,
-        4096u,
-        64u,
-        8u,
         16u,
         16u,
-        0u,
     };
     jxsv_picture_segment_metadata metadata = {
         .maximum_bitrate_mbps = 250u,
         .frame_rate_numerator = 25u,
         .frame_rate_denominator = 1u,
         .sample_bit_depth = 10u,
-        .sampling_structure = sampling,
+        .sampling_structure = (jxsv_sampling_structure)sampling,
         .ppih = 0x1500u,
         .plev = 0x1004u,
         .colour_primaries = primaries,
@@ -243,7 +231,7 @@ static int expect_colour(const char *source, uint16_t primaries, uint16_t transf
     uint32_t mismatches = UINT32_MAX;
 
     CHECK(jxsv_media_parameters_parse(source, strlen(source), &parameters, NULL) == JXSV_STATUS_OK);
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               (expected_mismatches == 0u ? JXSV_STATUS_OK : JXSV_STATUS_METADATA_MISMATCH) &&
           mismatches == expected_mismatches);
     return 0;
@@ -309,13 +297,13 @@ static int test_unknown_payload_values(void)
 
     CHECK(jxsv_media_parameters_parse(declared, sizeof(declared) - 1u, &parameters, NULL) ==
           JXSV_STATUS_OK);
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_OK &&
           mismatches == 0u);
     metadata.sample_bit_depth = 10u;
     metadata.frame_rate_numerator = 25u;
     metadata.frame_rate_denominator = 1u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           mismatches == (JXSV_MEDIA_SAMPLING | JXSV_MEDIA_COLORIMETRY | JXSV_MEDIA_EXACTFRAMERATE));
     return 0;
@@ -358,7 +346,7 @@ static int test_constructed_states(void)
 
     parameters = clean;
     parameters.present |= JXSV_MEDIA_COLORIMETRY | JXSV_MEDIA_RANGE;
-    parameters.colorimetry = JXSV_MEDIA_COLOR_BT2100;
+    parameters.colorimetry = JXSV_MEDIA_COLORIMETRY_BT2100;
     parameters.range = JXSV_MEDIA_RANGE_FULLPROTECT;
     CHECK(jxsv_media_parameters_serialize(&parameters, output, sizeof(output), &written) ==
           JXSV_STATUS_INVALID_COMBINATION);
@@ -373,6 +361,11 @@ static int test_constructed_states(void)
     parameters = clean;
     parameters.present |= JXSV_MEDIA_HEIGHT;
     parameters.height = 32768u;
+    CHECK(jxsv_media_parameters_serialize(&parameters, output, sizeof(output), &written) ==
+          JXSV_STATUS_INVALID_COMBINATION);
+    parameters = clean;
+    parameters.present |= JXSV_MEDIA_WIDTH;
+    parameters.width = 32768u;
     CHECK(jxsv_media_parameters_serialize(&parameters, output, sizeof(output), &written) ==
           JXSV_STATUS_INVALID_COMBINATION);
 
@@ -479,18 +472,14 @@ static int test_faults(void)
          JXSV_MEDIA_WIDTH, "width=40000"},
         {"packetmode=2", JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
          JXSV_MEDIA_PACKETMODE, "packetmode=2"},
-        {"rate=48000;packetmode=0", JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
+        {"rate=48000;packetmode=0", JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
          JXSV_MEDIA_RATE, "rate=48000"},
-        {"packetmode=0;height=0", JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
+        {"packetmode=0;height=0", JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
          JXSV_MEDIA_HEIGHT, "height=0"},
         {"packetmode=0;exactframerate=50/1", JXSV_STATUS_INVALID_COMBINATION,
          JXSV_MEDIA_FAULT_UNREDUCED_RATIO, JXSV_MEDIA_EXACTFRAMERATE, "exactframerate=50/1"},
         {"packetmode=0;exactframerate=120000/2002", JXSV_STATUS_INVALID_COMBINATION,
          JXSV_MEDIA_FAULT_UNREDUCED_RATIO, JXSV_MEDIA_EXACTFRAMERATE, "exactframerate=120000/2002"},
-        {"packetmode=0;sampling=ycbcr-4:2:2", JXSV_STATUS_RESERVED_VALUE,
-         JXSV_MEDIA_FAULT_UNDEFINED_NAME, JXSV_MEDIA_SAMPLING, "sampling=ycbcr-4:2:2"},
-        {"packetmode=0;profile=Main999.1", JXSV_STATUS_RESERVED_VALUE,
-         JXSV_MEDIA_FAULT_UNDEFINED_NAME, JXSV_MEDIA_PROFILE, "profile=Main999.1"},
         {"width=16;height=16", JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_MISSING_PACKETMODE,
          JXSV_MEDIA_PACKETMODE, ""},
         {"packetmode=0;width=16;transmode=0", JXSV_STATUS_INVALID_COMBINATION,
@@ -499,10 +488,16 @@ static int test_faults(void)
          JXSV_MEDIA_FAULT_SEGMENTED_NEEDS_INTERLACE, JXSV_MEDIA_SEGMENTED, "segmented"},
         {"packetmode=0;RANGE=FULLPROTECT;colorimetry=BT2100", JXSV_STATUS_INVALID_COMBINATION,
          JXSV_MEDIA_FAULT_RANGE_NOT_WITH_COLORIMETRY, JXSV_MEDIA_RANGE, "RANGE=FULLPROTECT"},
-        /* The parser reads entries before it compares them, so a lowercase BT2100 is the
-         * entry at fault, not the range beside it. */
-        {"packetmode=0;colorimetry=bt2100;RANGE=FULLPROTECT", JXSV_STATUS_RESERVED_VALUE,
-         JXSV_MEDIA_FAULT_UNDEFINED_NAME, JXSV_MEDIA_COLORIMETRY, "colorimetry=bt2100"},
+        /* A zero is refused where it stands, before the entry after it. */
+        {"packetmode=0;width=0;height=x", JXSV_STATUS_FIELD_OUT_OF_RANGE,
+         JXSV_MEDIA_FAULT_OUT_OF_RANGE, JXSV_MEDIA_WIDTH, "width=0"},
+        {"packetmode=0;width=99999999999", JXSV_STATUS_FIELD_OUT_OF_RANGE,
+         JXSV_MEDIA_FAULT_OUT_OF_RANGE, JXSV_MEDIA_WIDTH, "width=99999999999"},
+        {"packetmode=0;width=99999x", JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_NOT_A_NUMBER,
+         JXSV_MEDIA_WIDTH, "width=99999x"},
+        /* A name libjxsv does not know is still the parameter's one value. */
+        {"packetmode=0;profile=Main999.1;profile=Light422.10", JXSV_STATUS_INVALID_COMBINATION,
+         JXSV_MEDIA_FAULT_REPEATED, JXSV_MEDIA_PROFILE, "profile=Light422.10"},
     };
     /* RFC 9134 section 8.1 ends its example with a semicolon; spaces may follow it. */
     static const char accepted[] = " packetmode=0 ; width = 16 ; ";
@@ -547,7 +542,7 @@ static int test_parameter_values(void)
     };
     static const char *const labels[] = {"profile",     "level", "sublevel", "sampling",
                                          "colorimetry", "TCS",   "RANGE"};
-    static const size_t counts[] = {11u, 11u, 8u, 13u, 11u, 4u, 3u};
+    static const size_t counts[] = {12u, 11u, 8u, 13u, 11u, 4u, 3u};
     const char *name = NULL;
     uint32_t code = 0u;
     size_t parameter;
@@ -711,16 +706,7 @@ static int test_arguments_and_capacity(void)
     const jxsv_media_parameters parameters = {
         .present = JXSV_MEDIA_PACKETMODE | JXSV_MEDIA_WIDTH, .packetmode = 1u, .width = 1920u};
     const jxsv_stream_config config = {
-        JXSV_TRANSMISSION_SEQUENTIAL,
-        JXSV_PACKETIZATION_SLICE,
-        JXSV_SCAN_PROGRESSIVE,
-        1400u,
-        4096u,
-        64u,
-        8u,
-        1920u,
-        1080u,
-        0u,
+        JXSV_TRANSMISSION_SEQUENTIAL, JXSV_PACKETIZATION_SLICE, JXSV_SCAN_PROGRESSIVE, 1920u, 1080u,
     };
     jxsv_media_parameters parsed;
     jxsv_media_parameters invalid = parameters;
@@ -733,10 +719,25 @@ static int test_arguments_and_capacity(void)
           JXSV_STATUS_INVALID_ARGUMENT);
     CHECK(jxsv_media_parameters_serialize(NULL, output, sizeof(output), &written) ==
           JXSV_STATUS_INVALID_ARGUMENT);
-    CHECK(jxsv_media_parameters_validate(NULL, &config, NULL, &mismatches) ==
+    CHECK(jxsv_media_parameters_serialize(&parameters, NULL, sizeof(output), &written) ==
+          JXSV_STATUS_INVALID_ARGUMENT);
+    CHECK(jxsv_media_parameters_serialize(&parameters, output, sizeof(output), NULL) ==
+          JXSV_STATUS_INVALID_ARGUMENT);
+    CHECK(jxsv_media_parameters_compare(NULL, &config, NULL, &mismatches) ==
+          JXSV_STATUS_INVALID_ARGUMENT);
+    CHECK(jxsv_media_parameters_compare(&parameters, NULL, NULL, &mismatches) ==
+          JXSV_STATUS_INVALID_ARGUMENT);
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, NULL, NULL) ==
           JXSV_STATUS_INVALID_ARGUMENT);
     CHECK(!jxsv_media_parameters_equal(NULL, &parameters) &&
           !jxsv_media_parameters_equal(&parameters, NULL));
+
+    /* White space around an entry is skipped, and parameter names ignore case. */
+    static const char spaced[] = " \t\n\v\f\rPACKETMODE=1; \t\n\v\f\rrange=FULL \t\n\v\f\r";
+    CHECK(jxsv_media_parameters_parse(spaced, sizeof(spaced) - 1u, &parsed, NULL) ==
+              JXSV_STATUS_OK &&
+          parsed.present == (JXSV_MEDIA_PACKETMODE | JXSV_MEDIA_RANGE) &&
+          parsed.range == JXSV_MEDIA_RANGE_FULL);
 
     /* "packetmode=1;width=1920" is 23 characters. */
     memset(output, 'x', sizeof(output));
@@ -748,12 +749,12 @@ static int test_arguments_and_capacity(void)
           output[23] == 'x');
 
     invalid.packetmode = 2u;
-    CHECK(jxsv_media_parameters_validate(&invalid, &config, NULL, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&invalid, &config, NULL, &mismatches) ==
           JXSV_STATUS_INVALID_COMBINATION);
     return 0;
 }
 
-/* jxsv_media_parameters_validate names each declaration the stream or the payload contradicts:
+/* jxsv_media_parameters_compare names each declaration the stream or the payload contradicts:
  * the scan mode against interlace and segmented, and Ppih, Plev, and the bit depth against
  * profile, level, sublevel, and depth (RFC 9134 sections 7 and 7.1). */
 static int test_validation_mismatches(void)
@@ -762,22 +763,13 @@ static int test_validation_mismatches(void)
                                  "depth=10;width=1920;height=1080;interlace;segmented";
     jxsv_media_parameters parameters;
     jxsv_stream_config config = {
-        JXSV_TRANSMISSION_SEQUENTIAL,
-        JXSV_PACKETIZATION_SLICE,
-        JXSV_SCAN_PSF,
-        1400u,
-        4096u,
-        64u,
-        8u,
-        1920u,
-        1080u,
-        0u,
+        JXSV_TRANSMISSION_SEQUENTIAL, JXSV_PACKETIZATION_SLICE, JXSV_SCAN_PSF, 1920u, 1080u,
     };
     jxsv_picture_segment_metadata metadata = {
         .maximum_bitrate_mbps = 250u,
         .frame_rate_numerator = 25u,
         .frame_rate_denominator = 1u,
-        .interlace_mode = 1u,
+        .interlaced = 1u,
         .sample_bit_depth = 10u,
         .ppih = 0x3540u,
         .plev = 0x1004u,
@@ -789,7 +781,7 @@ static int test_validation_mismatches(void)
 
     CHECK(jxsv_media_parameters_parse(source, sizeof(source) - 1u, &parameters, NULL) ==
           JXSV_STATUS_OK);
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_OK &&
           mismatches == 0u);
     config.height = 720u;
@@ -797,7 +789,7 @@ static int test_validation_mismatches(void)
     metadata.ppih = 0x2500u;
     metadata.plev = 0x2010u;
     metadata.sample_bit_depth = 12u;
-    CHECK(jxsv_media_parameters_validate(&parameters, &config, &metadata, &mismatches) ==
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
               JXSV_STATUS_METADATA_MISMATCH &&
           mismatches ==
               (JXSV_MEDIA_HEIGHT | JXSV_MEDIA_INTERLACE | JXSV_MEDIA_SEGMENTED |
@@ -805,17 +797,19 @@ static int test_validation_mismatches(void)
     return 0;
 }
 
-/* The colorimetry values that name one H.273 tuple (RFC 9134 section 7.1): primaries and matrix
- * 5, 1, 7, and 6, and XYZ with primaries 10 and the identity matrix. RGB and XYZ sampling take
- * schar codes 2 and 6, an unspecified sampling or TCS agrees with any payload. */
+/* The colorimetry values that name H.273 codes (RFC 9134 section 7.1): primaries and matrix 1 and
+ * 7, BT.601's 5 for 625 lines and 6 for 525, and XYZ with primaries 10 and the identity matrix. RGB
+ * and XYZ sampling take schar codes 2 and 6, and an unspecified sampling or TCS agrees with any
+ * payload.
+ */
 static int test_named_colour_tuples(void)
 {
     return expect_colour("packetmode=0;colorimetry=BT601-5", 5u, 1u, 5u, 0u, 0u) ||
-           expect_colour("packetmode=0;colorimetry=BT601-5", 6u, 1u, 6u, 0u,
-                         JXSV_MEDIA_COLORIMETRY) ||
+           expect_colour("packetmode=0;colorimetry=BT601-5", 6u, 1u, 6u, 0u, 0u) ||
            expect_colour("packetmode=0;colorimetry=BT709-2", 1u, 1u, 1u, 0u, 0u) ||
            expect_colour("packetmode=0;colorimetry=SMPTE240M", 7u, 1u, 7u, 0u, 0u) ||
            expect_colour("packetmode=0;colorimetry=BT601", 6u, 1u, 6u, 0u, 0u) ||
+           expect_colour("packetmode=0;colorimetry=BT601", 5u, 1u, 5u, 0u, 0u) ||
            expect_colour("packetmode=0;colorimetry=XYZ;sampling=XYZ", 10u, 1u, 0u, 2u, 0u) ||
            expect_colour("packetmode=0;colorimetry=XYZ", 10u, 1u, 1u, 0u, JXSV_MEDIA_COLORIMETRY) ||
            expect_colour("packetmode=0;sampling=RGB", 1u, 1u, 0u, 6u, 0u) ||
@@ -826,11 +820,15 @@ static int test_named_colour_tuples(void)
            expect_colour("packetmode=0;colorimetry=ST2065-1", 1u, 1u, 1u, 0u, 0u) ||
            expect_colour("packetmode=0;colorimetry=ST2065-3", 9u, 16u, 0u, 6u, 0u) ||
            /* The matrix alone decides these: the primaries and transfer agree. */
-           expect_colour("packetmode=0;colorimetry=BT601-5", 5u, 1u, 6u, 0u,
+           expect_colour("packetmode=0;colorimetry=BT601-5", 5u, 1u, 1u, 0u,
                          JXSV_MEDIA_COLORIMETRY) ||
-           expect_colour("packetmode=0;colorimetry=BT601", 6u, 1u, 5u, 0u,
+           expect_colour("packetmode=0;colorimetry=BT601", 6u, 1u, 1u, 0u,
                          JXSV_MEDIA_COLORIMETRY) ||
-           expect_colour("packetmode=0;colorimetry=BT2100", 9u, 16u, 10u, 0u, 0u) ||
+           expect_colour("packetmode=0;colorimetry=BT601", 1u, 1u, 6u, 0u,
+                         JXSV_MEDIA_COLORIMETRY) ||
+           /* BT.2100 has no constant luminance. */
+           expect_colour("packetmode=0;colorimetry=BT2100", 9u, 16u, 10u, 0u,
+                         JXSV_MEDIA_COLORIMETRY) ||
            expect_colour("packetmode=0;colorimetry=BT2100", 9u, 16u, 1u, 0u,
                          JXSV_MEDIA_COLORIMETRY) ||
            /* H.273 Table 3 code 6 is BT.601's SDR transfer. */
@@ -901,6 +899,166 @@ static int test_frame_rate_ratios(void)
     return 0;
 }
 
+/* RFC 9134 section 7.1 has a sampling name for non-constant luminance (YCbCr), constant luminance
+ * (CLYCbCr), and constant intensity (ICtCp), which the matrix of H.273 Table 4 also tells: 10 and
+ * 13 are constant luminance, 14 is ICtCp, and 2 is unspecified. */
+static int test_sampling_matrices(void)
+{
+    static const struct
+    {
+        const char *name;
+        unsigned int structure;
+    } formats[] = {{"4:4:4", 1u}, {"4:2:2", 0u}, {"4:2:0", 3u}};
+    static const struct
+    {
+        const char *name;
+        uint16_t matrix;
+        int agrees;
+    } cases[] = {
+        {"YCbCr", 9u, 1},    {"YCbCr", 10u, 0},   {"YCbCr", 12u, 1},  {"YCbCr", 13u, 0},
+        {"YCbCr", 14u, 0},   {"YCbCr", 2u, 1},    {"CLYCbCr", 9u, 0}, {"CLYCbCr", 10u, 1},
+        {"CLYCbCr", 13u, 1}, {"CLYCbCr", 14u, 0}, {"CLYCbCr", 2u, 1}, {"ICtCp", 9u, 0},
+        {"ICtCp", 10u, 0},   {"ICtCp", 14u, 1},   {"ICtCp", 2u, 1},
+    };
+    size_t format;
+    size_t index;
+
+    for (format = 0u; format < sizeof(formats) / sizeof(formats[0]); ++format)
+    {
+        for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index)
+        {
+            char source[64];
+            const int length = snprintf(source, sizeof(source), "packetmode=0;sampling=%s-%s",
+                                        cases[index].name, formats[format].name);
+
+            CHECK(length > 0 && (size_t)length < sizeof(source));
+            CHECK(expect_colour(source, 9u, 16u, cases[index].matrix, formats[format].structure,
+                                cases[index].agrees ? 0u : JXSV_MEDIA_SAMPLING) == 0);
+        }
+    }
+    return 0;
+}
+
+/* RFC 9134 section 8.2 has an answerer reject a value it does not support, so a caller must see
+ * that there was one. Every enumerated parameter may carry a name from a later edition. */
+static int test_unrecognized_names(void)
+{
+    static const struct
+    {
+        const char *source;
+        uint32_t parameter;
+    } cases[] = {
+        {"packetmode=0;profile=Main999.1", JXSV_MEDIA_PROFILE},
+        {"packetmode=0;level=16k-1", JXSV_MEDIA_LEVEL},
+        {"packetmode=0;sublevel=Sublev99bpp", JXSV_MEDIA_SUBLEVEL},
+        {"packetmode=0;sampling=ycbcr-4:2:2", JXSV_MEDIA_SAMPLING},
+        {"packetmode=0;colorimetry=bt2100", JXSV_MEDIA_COLORIMETRY},
+        {"packetmode=0;TCS=LINEAR", JXSV_MEDIA_TCS},
+        {"packetmode=0;RANGE=WIDE", JXSV_MEDIA_RANGE},
+    };
+    const jxsv_stream_config config = {
+        .transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL,
+        .packetization_mode = JXSV_PACKETIZATION_CODESTREAM,
+        .scan_mode = JXSV_SCAN_PROGRESSIVE,
+    };
+    const jxsv_picture_segment_metadata metadata = {
+        .sample_bit_depth = 10u,
+        .ppih = 0x1500u,
+        .plev = 0x1004u,
+        .colour_primaries = 9u,
+        .transfer_characteristics = 16u,
+        .matrix_coefficients = 9u,
+        .full_range = 1u,
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index)
+    {
+        jxsv_media_parameters parameters;
+        jxsv_media_fault fault;
+        char output[64];
+        size_t written = 17u;
+        uint32_t mismatches = UINT32_MAX;
+        const uint32_t default_range =
+            cases[index].parameter == JXSV_MEDIA_RANGE ? 0u : JXSV_MEDIA_RANGE;
+
+        CHECK(jxsv_media_parameters_parse(cases[index].source, strlen(cases[index].source),
+                                          &parameters, &fault) == JXSV_STATUS_OK &&
+              fault.reason == JXSV_MEDIA_FAULT_NONE);
+        CHECK(parameters.present == JXSV_MEDIA_PACKETMODE &&
+              parameters.unrecognized == cases[index].parameter);
+        CHECK(jxsv_media_parameters_serialize(&parameters, output, sizeof(output), &written) ==
+                  JXSV_STATUS_RESERVED_VALUE &&
+              written == 17u);
+        CHECK(!jxsv_media_parameters_equal(&parameters, &parameters));
+        /* The payload is full range, which only the default RANGE=NARROW contradicts. */
+        CHECK(jxsv_media_parameters_compare(&parameters, &config, &metadata, &mismatches) ==
+                  (default_range == 0u ? JXSV_STATUS_OK : JXSV_STATUS_METADATA_MISMATCH) &&
+              mismatches == default_range);
+    }
+    return 0;
+}
+
+/* Two sets are equal when they declare the same, whether or not they spell out a default (RFC 9134
+ * section 7.1). */
+static int test_equality(void)
+{
+    static const struct
+    {
+        const char *left;
+        const char *right;
+        int equal;
+    } cases[] = {
+        {"packetmode=1", "packetmode=1;transmode=1;RANGE=NARROW", 1},
+        {"packetmode=1;colorimetry=UNSPECIFIED", "packetmode=1;colorimetry=UNSPECIFIED;RANGE=FULL",
+         1},
+        {"packetmode=1", "packetmode=1;RANGE=FULL", 0},
+        {"packetmode=1", "packetmode=1;transmode=0", 0},
+        {"packetmode=1;sampling=RGB", "packetmode=1;sampling=XYZ", 0},
+        {"packetmode=1;sampling=RGB", "packetmode=1", 0},
+        {"packetmode=1;sampling=YCbCr-4:4:4", "packetmode=1", 0},
+        {"packetmode=1;interlace", "packetmode=1", 0},
+        {"packetmode=1;exactframerate=60000/1001", "packetmode=1;exactframerate=60000/1001", 1},
+        {"packetmode=1;exactframerate=60000/1001", "packetmode=1;exactframerate=30000/1001", 0},
+        {"packetmode=1;exactframerate=7/2", "packetmode=1;exactframerate=7/3", 0},
+        {"packetmode=0", "packetmode=1", 0},
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index)
+    {
+        jxsv_media_parameters left;
+        jxsv_media_parameters right;
+
+        CHECK(jxsv_media_parameters_parse(cases[index].left, strlen(cases[index].left), &left,
+                                          NULL) == JXSV_STATUS_OK);
+        CHECK(jxsv_media_parameters_parse(cases[index].right, strlen(cases[index].right), &right,
+                                          NULL) == JXSV_STATUS_OK);
+        CHECK(jxsv_media_parameters_equal(&left, &right) == cases[index].equal &&
+              jxsv_media_parameters_equal(&right, &left) == cases[index].equal);
+    }
+    return 0;
+}
+
+/* A stream config that does not declare the size contradicts no declared one. */
+static int test_undeclared_size(void)
+{
+    static const char source[] = "packetmode=0;width=1920;height=1080";
+    const jxsv_stream_config config = {
+        .transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL,
+        .packetization_mode = JXSV_PACKETIZATION_CODESTREAM,
+    };
+    jxsv_media_parameters parameters;
+    uint32_t mismatches = UINT32_MAX;
+
+    CHECK(jxsv_media_parameters_parse(source, sizeof(source) - 1u, &parameters, NULL) ==
+          JXSV_STATUS_OK);
+    CHECK(jxsv_media_parameters_compare(&parameters, &config, NULL, &mismatches) ==
+              JXSV_STATUS_OK &&
+          mismatches == 0u);
+    return 0;
+}
+
 int main(void)
 {
     return test_parse_and_serialize() || test_defaults_and_errors() || test_validation() ||
@@ -909,5 +1067,7 @@ int main(void)
            test_colour_validation() || test_bt2020_matrices() || test_unknown_payload_values() ||
            test_faults() || test_parameter_names() || test_parameter_values() ||
            test_constructed_values() || test_arguments_and_capacity() ||
-           test_validation_mismatches() || test_named_colour_tuples() || test_frame_rate_ratios();
+           test_validation_mismatches() || test_named_colour_tuples() || test_frame_rate_ratios() ||
+           test_sampling_matrices() || test_unrecognized_names() || test_equality() ||
+           test_undeclared_size();
 }

@@ -47,15 +47,13 @@ static int run_roundtrip(const char *path)
     static uint8_t segment[SEGMENT_SIZE];
     static uint8_t fragment_bytes[SEGMENT_SIZE];
     static jxsv_fragment fragments[PACKET_COUNT];
-    const jxsv_stream_config config = {
-        .transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL,
-        .packetization_mode = JXSV_PACKETIZATION_CODESTREAM,
-        .scan_mode = JXSV_SCAN_PROGRESSIVE,
+    const jxsv_packetizer_config config = {
+        .stream = {.transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL,
+                   .packetization_mode = JXSV_PACKETIZATION_CODESTREAM,
+                   .scan_mode = JXSV_SCAN_PROGRESSIVE,
+                   .width = WIDTH,
+                   .height = HEIGHT},
         .maximum_payload_size = MAXIMUM_PAYLOAD_SIZE,
-        .maximum_picture_size = SEGMENT_SIZE,
-        .maximum_packets = PACKET_COUNT,
-        .width = WIDTH,
-        .height = HEIGHT,
         .initial_frame_counter = FRAME_COUNTER,
     };
     const uint16_t first_sequence = UINT16_MAX - 2u;
@@ -63,17 +61,16 @@ static int run_roundtrip(const char *path)
     const uint32_t ssrc = UINT32_C(0x01020304);
     jxsv_packetizer packetizer;
     jxsv_depacketizer depacketizer;
-    jxsv_frame frame = {0};
+    const jxsv_span frame = {segment, SEGMENT_SIZE};
     uint16_t sequence = first_sequence;
     size_t count = 0u;
 
     CHECK(read_segment(path, segment) == 0);
-    frame.picture_segment[0] = segment;
-    frame.picture_segment_size[0] = SEGMENT_SIZE;
     CHECK(jxsv_packetizer_init(&packetizer, &config, NULL, 0u) == JXSV_STATUS_OK);
-    CHECK(jxsv_packetizer_begin_frame(&packetizer, &frame) == JXSV_STATUS_OK);
-    CHECK(jxsv_depacketizer_init(&depacketizer, &config, fragments, PACKET_COUNT, fragment_bytes,
-                                 sizeof(fragment_bytes), NULL, 0u) == JXSV_STATUS_OK);
+    CHECK(jxsv_packetizer_begin_frame(&packetizer, &frame, 1u) == JXSV_STATUS_OK);
+    CHECK(jxsv_depacketizer_init(&depacketizer, &config.stream, fragments, PACKET_COUNT,
+                                 fragment_bytes, sizeof(fragment_bytes), NULL,
+                                 0u) == JXSV_STATUS_OK);
 
     for (;;)
     {
@@ -131,10 +128,12 @@ static int run_roundtrip(const char *path)
         CHECK(status == (last ? JXSV_STATUS_COMPLETE : JXSV_STATUS_IN_PROGRESS));
         if (last)
         {
-            CHECK(result.picture_segment_size == SEGMENT_SIZE && result.timestamp == timestamp &&
+            CHECK(result.picture_segment.size == SEGMENT_SIZE && result.timestamp == timestamp &&
                   result.f_counter == FRAME_COUNTER && result.field_index == 0u &&
                   result.frame_complete != 0u && result.metadata_mismatches == 0u &&
-                  memcmp(result.picture_segment, segment, SEGMENT_SIZE) == 0);
+                  result.box_status == JXSV_STATUS_OK &&
+                  result.codestream_status == JXSV_STATUS_OK &&
+                  memcmp(result.picture_segment.data, segment, SEGMENT_SIZE) == 0);
         }
         sequence = (uint16_t)(sequence + 1u);
         ++count;

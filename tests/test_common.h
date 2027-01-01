@@ -11,20 +11,17 @@
 #include <string.h>
 
 #define TEST_SEGMENT_CAPACITY 512u
-#define TEST_PIH_PPIH_OFFSET 14u
 
-static jxsv_picture_segment_metadata test_metadata(uint8_t interlace_mode)
+static inline jxsv_picture_segment_metadata test_metadata(uint8_t interlaced)
 {
     const jxsv_picture_segment_metadata metadata = {
         .maximum_bitrate_mbps = 250u,
         .frame_rate_numerator = 25u,
         .frame_rate_denominator = 1u,
-        .interlace_mode = interlace_mode,
+        .interlaced = interlaced,
         .sample_bit_depth = 10u,
-        .sampling_structure = 0u,
+        .sampling_structure = JXSV_SAMPLING_YCBCR_422,
         .timecode_frames = 1u,
-        .ppih = UINT16_C(0x1500),
-        .plev = UINT16_C(0x1004),
         .colour_primaries = 1u,
         .transfer_characteristics = 1u,
         .matrix_coefficients = 1u,
@@ -42,7 +39,7 @@ static inline jxsv_mastering_display test_mastering_display(void)
 }
 
 /* Builds a segment whose jpvs holds a dmon box when display is not NULL. */
-static inline size_t test_build_segment_with_display(uint8_t *segment, uint8_t interlace_mode,
+static inline size_t test_build_segment_with_display(uint8_t *segment, uint8_t interlaced,
                                                      uint16_t height, uint8_t entropy,
                                                      const jxsv_mastering_display *display)
 {
@@ -54,7 +51,7 @@ static inline size_t test_build_segment_with_display(uint8_t *segment, uint8_t i
         0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
     };
     const uint8_t precinct[8] = {0x00u, 0x00u, 0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u};
-    jxsv_picture_segment_metadata metadata = test_metadata(interlace_mode);
+    jxsv_picture_segment_metadata metadata = test_metadata(interlaced);
     size_t cursor = 60u;
     size_t written = 0u;
     size_t precinct_index;
@@ -94,10 +91,10 @@ static inline size_t test_build_segment_with_display(uint8_t *segment, uint8_t i
     return written;
 }
 
-static size_t test_build_segment(uint8_t *segment, uint8_t interlace_mode, uint16_t height,
-                                 uint8_t entropy)
+static inline size_t test_build_segment(uint8_t *segment, uint8_t interlaced, uint16_t height,
+                                        uint8_t entropy)
 {
-    return test_build_segment_with_display(segment, interlace_mode, height, entropy, NULL);
+    return test_build_segment_with_display(segment, interlaced, height, entropy, NULL);
 }
 
 /* A 16-pixel-wide segment of precinct_rows (at most 4) precinct rows, two lines each, in slices
@@ -153,19 +150,28 @@ static inline size_t test_build_two_slice_segment(uint8_t *segment)
     return test_build_sliced_segment(segment, 4u);
 }
 
-static jxsv_stream_config test_config(jxsv_transmission_mode transmission,
-                                      jxsv_packetization_mode packetization, jxsv_scan_mode scan)
+static inline jxsv_stream_config test_config(jxsv_transmission_mode transmission,
+                                             jxsv_packetization_mode packetization,
+                                             jxsv_scan_mode scan)
 {
-    jxsv_stream_config config = {
+    const jxsv_stream_config config = {
         .transmission_mode = transmission,
         .packetization_mode = packetization,
         .scan_mode = scan,
-        .maximum_payload_size = 20u,
-        .maximum_picture_size = TEST_SEGMENT_CAPACITY,
-        .maximum_packets = 64u,
-        .maximum_slices = 4u,
         .width = 16u,
         .height = 16u,
+    };
+    return config;
+}
+
+/* 16 data bytes a packet, and an F that wraps after the first frame. */
+static inline jxsv_packetizer_config test_packetizer_config(jxsv_transmission_mode transmission,
+                                                            jxsv_packetization_mode packetization,
+                                                            jxsv_scan_mode scan)
+{
+    const jxsv_packetizer_config config = {
+        .stream = test_config(transmission, packetization, scan),
+        .maximum_payload_size = 20u,
         .initial_frame_counter = 31u,
     };
     return config;

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Jori Hinderfeld
 
-#include "test_check.h"
-
-#include <jxsv/jxsv.h>
+#include "test_common.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -19,7 +17,6 @@
 #define PIH_NC_OFFSET 26u
 #define PIH_NG_OFFSET 27u
 #define PIH_SS_OFFSET 28u
-#define PIH_BW_OFFSET 29u
 #define PIH_FQ_BR_OFFSET 30u
 #define PIH_FLAGS_OFFSET 31u
 #define PIH_WAVELET_OFFSET 32u
@@ -46,9 +43,8 @@ static jxsv_picture_segment_metadata default_metadata(void)
         .maximum_bitrate_mbps = 250u,
         .frame_rate_numerator = 30000u,
         .frame_rate_denominator = 1001u,
-        .interlace_mode = 0u,
         .sample_bit_depth = 10u,
-        .sampling_structure = 0u,
+        .sampling_structure = JXSV_SAMPLING_YCBCR_422,
         .timecode_hours = 1u,
         .timecode_minutes = 2u,
         .timecode_seconds = 3u,
@@ -69,7 +65,7 @@ static int metadata_equal(const jxsv_picture_segment_metadata *left,
     return left->maximum_bitrate_mbps == right->maximum_bitrate_mbps &&
            left->frame_rate_numerator == right->frame_rate_numerator &&
            left->frame_rate_denominator == right->frame_rate_denominator &&
-           left->interlace_mode == right->interlace_mode &&
+           left->interlaced == right->interlaced &&
            left->sample_bit_depth == right->sample_bit_depth &&
            left->sampling_structure == right->sampling_structure &&
            left->timecode_hours == right->timecode_hours &&
@@ -112,30 +108,30 @@ static size_t make_codestream(uint8_t *output, size_t capacity,
 
     switch (metadata->sampling_structure)
     {
-    case 0u:
+    case JXSV_SAMPLING_YCBCR_422:
         component_count = 3u;
         factors[0] = 0x11u;
         factors[1] = 0x21u;
         factors[2] = 0x21u;
         break;
-    case 1u:
-    case 2u:
+    case JXSV_SAMPLING_YCBCR_444:
+    case JXSV_SAMPLING_RGB_444:
         component_count = 3u;
         memset(factors, 0x11, 3u);
         break;
-    case 4u:
+    case JXSV_SAMPLING_YCBCR_AUX_4224:
         component_count = 4u;
         factors[0] = 0x11u;
         factors[1] = 0x21u;
         factors[2] = 0x21u;
         factors[3] = 0x11u;
         break;
-    case 5u:
-    case 6u:
+    case JXSV_SAMPLING_YCBCR_AUX_4444:
+    case JXSV_SAMPLING_RGB_AUX_4444:
         component_count = 4u;
         memset(factors, 0x11, 4u);
         break;
-    case 3u:
+    case JXSV_SAMPLING_YCBCR_420:
         component_count = 3u;
         factors[0] = 0x11u;
         factors[1] = 0x22u;
@@ -257,7 +253,7 @@ static int test_vectors(void)
         unsigned long bitrate;
         unsigned long rate_numerator;
         unsigned long rate_denominator;
-        unsigned int interlace_mode;
+        unsigned int interlaced;
         unsigned int bit_depth;
         unsigned int sampling;
         unsigned int hours;
@@ -278,52 +274,45 @@ static int test_vectors(void)
         size_t written = 0u;
         jxsv_picture_segment_metadata metadata;
         jxsv_picture_segment_metadata parsed = {0};
-        jxsv_codestream_view view = {0};
+        jxsv_span view = {0};
 
         line[strcspn(line, "\r\n")] = '\0';
         ++line_number;
         if (line_number == 1u)
         {
-            CHECK(
-                strcmp(line,
-                       "id,brat,rate_numerator,rate_denominator,interlace_mode,bit_depth,sampling,"
-                       "hours,minutes,seconds,frames,ppih,plev,primaries,transfer,matrix,"
-                       "full_range,prefix,codestream") == 0);
+            CHECK(strcmp(line,
+                         "id,brat,rate_numerator,rate_denominator,interlaced,bit_depth,sampling,"
+                         "hours,minutes,seconds,frames,ppih,plev,primaries,transfer,matrix,"
+                         "full_range,prefix,codestream") == 0);
             continue;
         }
-        CHECK(sscanf(
-                  line, "%63[^,],%lu,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%120[^,],%384s",
-                  name, &bitrate, &rate_numerator, &rate_denominator, &interlace_mode, &bit_depth,
-                  &sampling, &hours, &minutes, &seconds, &frames, &ppih, &plev, &primaries,
-                  &transfer, &matrix, &full_range, prefix_text, codestream_text) == 19);
+        CHECK(sscanf(line,
+                     "%63[^,],%lu,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%120[^,],%384s",
+                     name, &bitrate, &rate_numerator, &rate_denominator, &interlaced, &bit_depth,
+                     &sampling, &hours, &minutes, &seconds, &frames, &ppih, &plev, &primaries,
+                     &transfer, &matrix, &full_range, prefix_text, codestream_text) == 19);
         CHECK(bitrate <= UINT32_MAX && rate_numerator <= UINT32_MAX &&
               rate_denominator <= UINT32_MAX &&
               parse_hex(prefix_text, expected, sizeof(expected), &expected_size) == 0 &&
               expected_size == sizeof(expected) &&
               parse_hex(codestream_text, codestream, sizeof(codestream), &codestream_size) == 0);
         metadata = (jxsv_picture_segment_metadata){
-            (uint32_t)bitrate,
-            (uint32_t)rate_numerator,
-            (uint32_t)rate_denominator,
-            (uint8_t)interlace_mode,
-            (uint8_t)bit_depth,
-            (uint8_t)sampling,
-            (uint8_t)hours,
-            (uint8_t)minutes,
-            (uint8_t)seconds,
-            (uint8_t)frames,
-            (uint16_t)ppih,
-            (uint16_t)plev,
-            (uint16_t)primaries,
-            (uint16_t)transfer,
-            (uint16_t)matrix,
-            (uint8_t)full_range,
-            0u,
-            {0},
-            0u,
-            {0},
-            0u,
-            {0},
+            .maximum_bitrate_mbps = (uint32_t)bitrate,
+            .frame_rate_numerator = (uint32_t)rate_numerator,
+            .frame_rate_denominator = (uint32_t)rate_denominator,
+            .interlaced = (uint8_t)interlaced,
+            .sample_bit_depth = (uint8_t)bit_depth,
+            .sampling_structure = (jxsv_sampling_structure)sampling,
+            .timecode_hours = (uint8_t)hours,
+            .timecode_minutes = (uint8_t)minutes,
+            .timecode_seconds = (uint8_t)seconds,
+            .timecode_frames = (uint8_t)frames,
+            .ppih = (uint16_t)ppih,
+            .plev = (uint16_t)plev,
+            .colour_primaries = (uint16_t)primaries,
+            .transfer_characteristics = (uint16_t)transfer,
+            .matrix_coefficients = (uint16_t)matrix,
+            .full_range = (uint8_t)full_range,
         };
         CHECK(jxsv_picture_segment_build(&metadata, codestream, codestream_size, output,
                                          sizeof(output), &written) == JXSV_STATUS_OK);
@@ -344,7 +333,7 @@ static int build_and_parse_rate(uint32_t numerator, uint32_t denominator,
 {
     jxsv_picture_segment_metadata metadata = default_metadata();
     jxsv_picture_segment_metadata parsed = {0};
-    jxsv_codestream_view view = {0};
+    jxsv_span view = {0};
     uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     size_t codestream_size;
@@ -396,27 +385,29 @@ static int test_frame_rates(void)
     return 0;
 }
 
-static int test_interlace_modes(void)
+/* RFC 9134 section 3.4 has both field segments say interlaced. VSF TR-08:2026 8.1.2.2 writes that
+ * as Interlace_Mode 1, and the parser reads 2 as well. */
+static int test_interlaced_flag(void)
 {
-    uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
+    uint8_t codestream[CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata metadata = default_metadata();
     jxsv_picture_segment_metadata parsed;
-    jxsv_codestream_view view;
-    size_t codestream_size;
+    jxsv_span view;
+    const size_t codestream_size =
+        make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 540u);
     size_t written;
-    uint8_t mode;
 
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 540u);
     CHECK(codestream_size != 0u);
-    for (mode = 1u; mode <= 2u; ++mode)
-    {
-        metadata.interlace_mode = mode;
-        CHECK(jxsv_picture_segment_build(&metadata, codestream, codestream_size, segment,
-                                         sizeof(segment), &written) == JXSV_STATUS_OK);
-        CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
-              parsed.interlace_mode == mode);
-    }
+    metadata.interlaced = 1u;
+    CHECK(jxsv_picture_segment_build(&metadata, codestream, codestream_size, segment,
+                                     sizeof(segment), &written) == JXSV_STATUS_OK);
+    CHECK(segment[20] == 0x42u); /* Interlace_Mode 1, denominator code 2 */
+    CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
+          parsed.interlaced == 1u);
+    segment[20] = 0x82u;
+    CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
+          parsed.interlaced == 1u);
     return 0;
 }
 
@@ -436,25 +427,19 @@ static int expect_build_error(const jxsv_picture_segment_metadata *metadata,
     return 0;
 }
 
-/* The codestream has the structure payload mapping reads: the builder and the parser accept it,
- * and jxsv_picture_segment_check, which checks what a decoder relies on, reports expected. */
-static int expect_check(const uint8_t *codestream, size_t codestream_size,
-                        const jxsv_picture_segment_metadata *metadata, jxsv_status expected)
+/* The codestream has the structure payload mapping reads: the builder and the parser accept it. */
+static int expect_accepted(const uint8_t *codestream, size_t codestream_size,
+                           const jxsv_picture_segment_metadata *metadata)
 {
-    const size_t capacity = JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + codestream_size;
-    uint8_t *segment = malloc(capacity);
+    uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata parsed;
-    jxsv_codestream_view view;
+    jxsv_span view;
     size_t written = 0u;
-    int built;
 
-    CHECK(segment != NULL);
-    built = jxsv_picture_segment_build(metadata, codestream, codestream_size, segment, capacity,
-                                       &written) == JXSV_STATUS_OK &&
-            jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
-            jxsv_picture_segment_check(segment, written) == expected;
-    free(segment);
-    CHECK(built);
+    CHECK(jxsv_picture_segment_build(metadata, codestream, codestream_size, segment,
+                                     sizeof(segment), &written) == JXSV_STATUS_OK);
+    CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
+          view.size == codestream_size && memcmp(view.data, codestream, codestream_size) == 0);
     return 0;
 }
 
@@ -530,25 +515,22 @@ static int test_builder_errors(void)
     metadata.frame_rate_denominator = 1001u;
     CHECK(expect_build_error(&metadata, codestream, codestream_size,
                              JXSV_STATUS_FIELD_OUT_OF_RANGE) == 0);
-    CHECK_METADATA_ERROR(interlace_mode, 3u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
+    CHECK_METADATA_ERROR(interlaced, 2u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
 
     CHECK_METADATA_ERROR(sample_bit_depth, 0u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_METADATA_ERROR(sample_bit_depth, 17u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
-    metadata = default_metadata();
-    metadata.sampling_structure = 3u;
-    CHECK(expect_check(codestream, codestream_size, &metadata, JXSV_STATUS_UNSUPPORTED_PROFILE) ==
-          0);
-    CHECK_METADATA_ERROR(sampling_structure, 7u, JXSV_STATUS_RESERVED_VALUE);
-    CHECK_METADATA_ERROR(sampling_structure, 8u, JXSV_STATUS_RESERVED_VALUE);
+    CHECK_METADATA_ERROR(sample_bit_depth, 16u, JXSV_STATUS_METADATA_MISMATCH);
+    CHECK_METADATA_ERROR(sample_bit_depth, 8u, JXSV_STATUS_METADATA_MISMATCH);
+    CHECK_METADATA_ERROR(sampling_structure, (jxsv_sampling_structure)7,
+                         JXSV_STATUS_RESERVED_VALUE);
+    CHECK_METADATA_ERROR(sampling_structure, (jxsv_sampling_structure)8,
+                         JXSV_STATUS_RESERVED_VALUE);
     CHECK_METADATA_ERROR(timecode_hours, 24u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_METADATA_ERROR(timecode_minutes, 60u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_METADATA_ERROR(timecode_seconds, 60u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_METADATA_ERROR(timecode_frames, 0u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_METADATA_ERROR(timecode_frames, 61u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_METADATA_ERROR(full_range, 2u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
-    /* The builder writes jxpl from the metadata, so it must repeat the codestream's PIH. */
-    CHECK_METADATA_ERROR(ppih, UINT16_C(0x3540), JXSV_STATUS_INVALID_COMBINATION);
-    CHECK_METADATA_ERROR(plev, UINT16_C(0x2004), JXSV_STATUS_INVALID_COMBINATION);
 #undef CHECK_METADATA_ERROR
     return 0;
 }
@@ -570,8 +552,8 @@ static int expect_parse_error(const uint8_t *input, size_t input_size, jxsv_stat
 {
     jxsv_picture_segment_metadata metadata = default_metadata();
     const jxsv_picture_segment_metadata unchanged = metadata;
-    jxsv_codestream_view view = {(const uint8_t *)(uintptr_t)1u, 99u};
-    const jxsv_codestream_view unchanged_view = view;
+    jxsv_span view = {(const uint8_t *)(uintptr_t)1u, 99u};
+    const jxsv_span unchanged_view = view;
 
     CHECK(expected != JXSV_STATUS_OK &&
           jxsv_picture_segment_parse(input, input_size, &metadata, &view) == expected);
@@ -585,7 +567,7 @@ static int test_parser_errors(void)
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     uint8_t malformed[sizeof(segment)];
     jxsv_picture_segment_metadata metadata = default_metadata();
-    jxsv_codestream_view view = {(const uint8_t *)(uintptr_t)1u, 99u};
+    jxsv_span view = {(const uint8_t *)(uintptr_t)1u, 99u};
     size_t segment_size = 0u;
     size_t size;
     static const size_t length_offsets[] = {0u, 8u, 30u, 42u};
@@ -642,13 +624,18 @@ static int test_parser_errors(void)
     CHECK_MUTATION(29u, 61u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_MUTATION(50u, 4u, JXSV_STATUS_RESERVED_VALUE);
 #undef CHECK_MUTATION
-    /* schar's 4:2:0 is a valid value that this 4:2:2 codestream contradicts: only the
-     * opt-in check compares the two. */
+    /* schar's 4:2:0 contradicts this 4:2:2 codestream, which a receiver may ignore. */
     memcpy(malformed, segment, segment_size);
     malformed[25] = (uint8_t)((segment[25] & 0xf0u) | 3u);
     CHECK(jxsv_picture_segment_parse(malformed, segment_size, &metadata, &view) == JXSV_STATUS_OK &&
-          metadata.sampling_structure == 3u);
-    CHECK(jxsv_picture_segment_check(malformed, segment_size) == JXSV_STATUS_UNSUPPORTED_PROFILE);
+          metadata.sampling_structure == JXSV_SAMPLING_YCBCR_420);
+    /* jxpl repeats the codestream's Ppih and Plev (ISO/IEC 21122-3 A.5.3.3). */
+    for (index = 38u; index < 42u; ++index)
+    {
+        memcpy(malformed, segment, segment_size);
+        malformed[index] ^= 1u;
+        CHECK(expect_parse_error(malformed, segment_size, JXSV_STATUS_METADATA_MISMATCH) == 0);
+    }
     memcpy(malformed, segment, segment_size);
     memset(malformed + 16u, 0, 4u);
     CHECK(expect_parse_error(malformed, segment_size, JXSV_STATUS_FIELD_OUT_OF_RANGE) == 0);
@@ -670,7 +657,7 @@ static int test_parser_ignores_reserved_fields(void)
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata expected;
     jxsv_picture_segment_metadata metadata;
-    jxsv_codestream_view view;
+    jxsv_span view;
     size_t segment_size = 0u;
 
     CHECK(build_default(segment, sizeof(segment), &segment_size) == 0);
@@ -689,7 +676,7 @@ static int test_unavailable_timecode(void)
 {
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata metadata;
-    jxsv_codestream_view view;
+    jxsv_span view;
     size_t segment_size = 0u;
     size_t index;
 
@@ -730,7 +717,7 @@ static int test_build_timecode(void)
 {
     jxsv_picture_segment_metadata metadata = default_metadata();
     jxsv_picture_segment_metadata parsed;
-    jxsv_codestream_view view;
+    jxsv_span view;
     uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     const size_t codestream_size =
@@ -748,6 +735,10 @@ static int test_build_timecode(void)
     CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
           metadata_equal(&parsed, &metadata));
     metadata.timecode_hours = 10u;
+    CHECK(expect_build_error(&metadata, codestream, codestream_size,
+                             JXSV_STATUS_FIELD_OUT_OF_RANGE) == 0);
+    metadata.timecode_hours = 0u;
+    metadata.timecode_minutes = 10u;
     CHECK(expect_build_error(&metadata, codestream, codestream_size,
                              JXSV_STATUS_FIELD_OUT_OF_RANGE) == 0);
     return 0;
@@ -781,13 +772,12 @@ static int insert_bytes(uint8_t *bytes, size_t capacity, size_t *size, size_t of
     return 0;
 }
 
-/* The codestream breaks the structure payload mapping reads, so the builder, the parser, and
- * jxsv_picture_segment_check all refuse it for the same reason. */
+/* The codestream breaks the structure payload mapping reads, so the builder and the parser refuse
+ * it for the same reason. */
 static int expect_codestream_error(const uint8_t *codestream, size_t codestream_size,
                                    const jxsv_picture_segment_metadata *metadata,
                                    jxsv_status expected)
 {
-    jxsv_picture_segment_metadata safe_metadata = *metadata;
     uint8_t valid_codestream[CODESTREAM_CAPACITY];
     uint8_t valid_segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     uint8_t malformed_segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
@@ -795,16 +785,12 @@ static int expect_codestream_error(const uint8_t *codestream, size_t codestream_
     size_t valid_segment_size = 0u;
 
     CHECK(expect_build_error(metadata, codestream, codestream_size, expected) == 0);
-    safe_metadata.ppih = 0u;
-    safe_metadata.plev = 0u;
     valid_codestream_size =
-        make_codestream(valid_codestream, sizeof(valid_codestream), &safe_metadata, 1u, 1u);
+        make_codestream(valid_codestream, sizeof(valid_codestream), metadata, 1u, 1u);
     CHECK(valid_codestream_size != 0u);
-    CHECK(jxsv_picture_segment_build(&safe_metadata, valid_codestream, valid_codestream_size,
+    CHECK(jxsv_picture_segment_build(metadata, valid_codestream, valid_codestream_size,
                                      valid_segment, sizeof(valid_segment),
                                      &valid_segment_size) == JXSV_STATUS_OK);
-    write_u16(valid_segment + 38u, metadata->ppih);
-    write_u16(valid_segment + 40u, metadata->plev);
     CHECK(codestream_size <= CODESTREAM_CAPACITY);
     memcpy(malformed_segment, valid_segment, JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE);
     memcpy(malformed_segment + JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE, codestream,
@@ -812,8 +798,6 @@ static int expect_codestream_error(const uint8_t *codestream, size_t codestream_
     CHECK(expect_parse_error(malformed_segment,
                              JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + codestream_size,
                              expected) == 0);
-    CHECK(jxsv_picture_segment_check(malformed_segment, JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE +
-                                                            codestream_size) == expected);
     return 0;
 }
 
@@ -848,44 +832,40 @@ static int test_codestream_header_errors(void)
     CHECK_STREAM_MUTATION(CDT_OFFSET + 3u, 1u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_STREAM_MUTATION(CDT_OFFSET + 3u, 7u, JXSV_STATUS_INVALID_COMBINATION);
     CHECK_STREAM_MUTATION(CDT_OFFSET + 5u, 0x31u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
+    CHECK_STREAM_MUTATION(CDT_OFFSET + 4u, 0u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_STREAM_MUTATION(PIH_NC_OFFSET, 0u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     /* Table A.7: NL,x is 1 to 8, and NL,y at most min(NL,x, 6). */
     CHECK_STREAM_MUTATION(PIH_WAVELET_OFFSET, 0u, JXSV_STATUS_RESERVED_VALUE);
     CHECK_STREAM_MUTATION(PIH_WAVELET_OFFSET, 0x90u, JXSV_STATUS_RESERVED_VALUE);
     CHECK_STREAM_MUTATION(PIH_WAVELET_OFFSET, 0x87u, JXSV_STATUS_RESERVED_VALUE);
     CHECK_STREAM_MUTATION(PIH_WAVELET_OFFSET, 0x12u, JXSV_STATUS_RESERVED_VALUE);
-    /* jxpl repeats PIH's Ppih and Plev (ISO/IEC 21122-3 A.5.3.3). */
-    CHECK_STREAM_MUTATION(PIH_PPIH_OFFSET + 1u, 1u, JXSV_STATUS_INVALID_COMBINATION);
-    CHECK_STREAM_MUTATION(PIH_PLEV_OFFSET + 1u, 8u, JXSV_STATUS_INVALID_COMBINATION);
 #undef CHECK_STREAM_MUTATION
 
-    /* Fields that do not shape the slices, and the codestream's agreement with jpvs, are left to
-     * jxsv_picture_segment_check. */
-#define CHECK_CONFORMANCE_MUTATION(byte_offset, value, expected)                                   \
+    /* Payload mapping does not judge fields that do not shape the slices: a reserved profile and
+     * level, and Ng, Ss, Fq and Br, Fslc and Ppoc, and Rl, Qpih, Fs and Rm beyond their ranges. */
+#define CHECK_CONFORMANCE_MUTATION(byte_offset, value)                                             \
     do                                                                                             \
     {                                                                                              \
         memcpy(malformed, valid, valid_size);                                                      \
         malformed[(byte_offset)] = (value);                                                        \
-        CHECK(expect_check(malformed, valid_size, &metadata, (expected)) == 0);                    \
+        CHECK(expect_accepted(malformed, valid_size, &metadata) == 0);                             \
     } while (0)
-    CHECK_CONFORMANCE_MUTATION(PIH_NG_OFFSET, 3u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
-    CHECK_CONFORMANCE_MUTATION(PIH_SS_OFFSET, 7u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
-    CHECK_CONFORMANCE_MUTATION(PIH_FQ_BR_OFFSET, 0x85u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
-    CHECK_CONFORMANCE_MUTATION(PIH_FLAGS_OFFSET, 0x10u, JXSV_STATUS_RESERVED_VALUE);
-    CHECK_CONFORMANCE_MUTATION(PIH_CODING_OFFSET, 0x20u, JXSV_STATUS_RESERVED_VALUE);
-    CHECK_CONFORMANCE_MUTATION(CDT_OFFSET + 4u, 12u, JXSV_STATUS_INVALID_COMBINATION);
-    CHECK_CONFORMANCE_MUTATION(CDT_OFFSET + 7u, 0x11u, JXSV_STATUS_INVALID_COMBINATION);
-    CHECK_CONFORMANCE_MUTATION(PIH_FLAGS_OFFSET, 3u, JXSV_STATUS_UNSUPPORTED_PROFILE);
-    CHECK_CONFORMANCE_MUTATION(PIH_FLAGS_OFFSET, 2u, JXSV_STATUS_RESERVED_VALUE);
-    CHECK_CONFORMANCE_MUTATION(CDT_OFFSET + 4u, 7u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
-    /* Rl without cap[8] (A.4.3 Table A.5, A.4.4 Table A.7). */
-    CHECK_CONFORMANCE_MUTATION(PIH_CODING_OFFSET, 0x40u, JXSV_STATUS_INVALID_COMBINATION);
-    CHECK_CONFORMANCE_MUTATION(CDT_OFFSET + 7u, 0x22u, JXSV_STATUS_UNSUPPORTED_PROFILE);
+    CHECK_CONFORMANCE_MUTATION(PIH_PPIH_OFFSET, 0x12u);
+    CHECK_CONFORMANCE_MUTATION(PIH_PLEV_OFFSET, 0xffu);
+    CHECK_CONFORMANCE_MUTATION(PIH_NG_OFFSET, 3u);
+    CHECK_CONFORMANCE_MUTATION(PIH_SS_OFFSET, 7u);
+    CHECK_CONFORMANCE_MUTATION(PIH_FQ_BR_OFFSET, 0x85u);
+    CHECK_CONFORMANCE_MUTATION(PIH_FLAGS_OFFSET, 0x13u);
+    CHECK_CONFORMANCE_MUTATION(PIH_CODING_OFFSET, 0x60u);
 #undef CHECK_CONFORMANCE_MUTATION
 
     memcpy(malformed, valid, valid_size);
     offset = wgt_offset(valid);
     write_u16(malformed + offset + 2u, UINT16_MAX);
+    CHECK(expect_codestream_error(malformed, valid_size, &metadata, JXSV_STATUS_TRUNCATED_INPUT) ==
+          0);
+    /* One byte past the end of the codestream. */
+    write_u16(malformed + offset + 2u, (uint16_t)(valid_size - offset - 1u));
     CHECK(expect_codestream_error(malformed, valid_size, &metadata, JXSV_STATUS_TRUNCATED_INPUT) ==
           0);
     /* A WGT length one pair short leaves the next marker misaligned. */
@@ -937,6 +917,9 @@ static int test_codestream_header_errors(void)
                                  JXSV_STATUS_TRUNCATED_INPUT) == 0);
     }
     memcpy(malformed, valid, valid_size);
+    write_u32(malformed + PIH_LCOD_OFFSET, (uint32_t)valid_size - 1u);
+    CHECK(expect_codestream_error(malformed, valid_size, &metadata,
+                                  JXSV_STATUS_INVALID_COMBINATION) == 0);
     write_u32(malformed + PIH_LCOD_OFFSET, (uint32_t)valid_size + 1u);
     CHECK(expect_codestream_error(malformed, valid_size, &metadata,
                                   JXSV_STATUS_INVALID_COMBINATION) == 0);
@@ -985,754 +968,20 @@ static int test_codestream_header_errors(void)
                                       JXSV_STATUS_INVALID_COMBINATION) == 0);
     }
 
-    for (index = 0u; index < 3u; ++index)
+    /* A.4.3: capability bits are for the decoder. */
+    for (index = 0u; index < 8u; ++index)
     {
-        static const uint8_t feature_bits[] = {0x40u, 0x08u, 0x02u};
-        static const jxsv_status expected[] = {JXSV_STATUS_UNSUPPORTED_PROFILE,
-                                               JXSV_STATUS_INVALID_COMBINATION,
-                                               JXSV_STATUS_UNSUPPORTED_PROFILE};
+        const uint8_t capabilities = (uint8_t)(1u << index);
+
         memcpy(malformed, valid, valid_size);
         malformed_size = valid_size;
-        CHECK(insert_bytes(malformed, sizeof(malformed), &malformed_size, 6u, &feature_bits[index],
-                           1u) == 0);
+        CHECK(insert_bytes(malformed, sizeof(malformed), &malformed_size, 6u, &capabilities, 1u) ==
+              0);
         write_u16(malformed + 4u, 3u);
         write_u16(malformed + 9u, 26u);
         write_u32(malformed + PIH_LCOD_OFFSET + 1u, (uint32_t)malformed_size);
-        CHECK(expect_check(malformed, malformed_size, &metadata, expected[index]) == 0);
+        CHECK(expect_accepted(malformed, malformed_size, &metadata) == 0);
     }
-    memcpy(malformed, valid, valid_size);
-    malformed[PIH_BW_OFFSET] = metadata.sample_bit_depth;
-    malformed[PIH_FQ_BR_OFFSET] = 4u;
-    CHECK(expect_check(malformed, valid_size, &metadata, JXSV_STATUS_UNSUPPORTED_PROFILE) == 0);
-    return 0;
-}
-
-/* A make_codestream codestream with cap as the CAP payload, band_count WGT entries, and markers
- * before SLH. Sets *pih to the offset of PIH, whose fields the caller may change. */
-static size_t make_marked_codestream(uint8_t *output, size_t capacity,
-                                     const jxsv_picture_segment_metadata *metadata,
-                                     const uint8_t *cap, size_t cap_size, size_t band_count,
-                                     const uint8_t *markers, size_t markers_size, size_t *pih)
-{
-    uint8_t base[CODESTREAM_CAPACITY];
-    const size_t base_size = make_codestream(base, sizeof(base), metadata, 1920u, 1080u);
-    size_t wgt;
-    size_t slh;
-    size_t offset;
-
-    if (base_size == 0u || capacity < base_size + cap_size + band_count * 2u + markers_size)
-    {
-        return 0u;
-    }
-    wgt = wgt_offset(base);
-    slh = slh_offset(base);
-    write_u16(output, UINT16_C(0xff10));
-    write_u16(output + 2u, UINT16_C(0xff50));
-    write_u16(output + 4u, (uint16_t)(2u + cap_size));
-    memcpy(output + 6u, cap, cap_size);
-    offset = 6u + cap_size;
-    *pih = offset;
-    memcpy(output + offset, base + 6u, wgt - 6u);
-    offset += wgt - 6u;
-    write_u16(output + offset, UINT16_C(0xff14));
-    write_u16(output + offset + 2u, (uint16_t)(2u + band_count * 2u));
-    memset(output + offset + 4u, 0, band_count * 2u);
-    offset += 4u + band_count * 2u;
-    memcpy(output + offset, markers, markers_size);
-    offset += markers_size;
-    memcpy(output + offset, base + slh, base_size - slh);
-    offset += base_size - slh;
-    write_u32(output + *pih + 4u, (uint32_t)offset);
-    return offset;
-}
-
-/* ISO/IEC 21122-1:2022 A.4.3 and A.4.6 to A.4.10: the capability bits, the optional marker
- * segments payload mapping skips, and their agreement with PIH and WGT. Each codestream has the
- * structure payload mapping reads, so only jxsv_picture_segment_check tells them apart. */
-static int test_capabilities_and_optional_markers(void)
-{
-#define NLT_QUADRATIC 0xffu, 0x16u, 0u, 5u, 1u, 0u, 0u
-#define CWD(sd) 0xffu, 0x17u, 0u, 3u, (sd)
-#define CRG_3 0xffu, 0x19u, 0u, 14u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u
-    static const struct
-    {
-        const char *what;
-        uint8_t sampling_structure;
-        uint8_t cap[3];
-        uint8_t cap_size;
-        uint8_t band_count;
-        uint8_t markers[32];
-        uint8_t markers_size;
-        uint8_t nlt_precision; /* Bw 18 and Fq 6, as NLT requires (A.4.4 Table A.7). */
-        uint8_t raw_mode;      /* PIH Rl */
-        jxsv_status expected;
-    } cases[] = {
-        {"plain", 1u, {0}, 0u, 6u, {0}, 0u, 0u, 0u, JXSV_STATUS_OK},
-        /* A.4.10 Table A.22: Lcom is at least 4, Tcom with no Dcom. */
-        {"COM with Tcom only",
-         1u,
-         {0},
-         0u,
-         6u,
-         {0xffu, 0x15u, 0u, 4u, 0u, 0u},
-         6u,
-         0u,
-         0u,
-         JXSV_STATUS_OK},
-        {"COM shorter than Tcom",
-         1u,
-         {0},
-         0u,
-         6u,
-         {0xffu, 0x15u, 0u, 3u, 0u},
-         5u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        /* Vendor data may end in 0xff: only the two bytes at a marker's place are a marker. */
-        {"vendor COM whose data ends in 0xff",
-         1u,
-         {0},
-         0u,
-         6u,
-         {0xffu, 0x15u, 0u, 6u, 0x80u, 0u, 0x12u, 0xffu},
-         8u,
-         0u,
-         0u,
-         JXSV_STATUS_OK},
-        {"WGT lists a band NL,x and NL,y do not give",
-         1u,
-         {0},
-         0u,
-         7u,
-         {0},
-         0u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"cap[0] reserved bit", 1u, {0x80u}, 1u, 6u, {0}, 0u, 0u, 0u, JXSV_STATUS_RESERVED_VALUE},
-        {"cap[9] reserved bit",
-         1u,
-         {0u, 0x40u},
-         2u,
-         6u,
-         {0},
-         0u,
-         0u,
-         0u,
-         JXSV_STATUS_RESERVED_VALUE},
-        {"cap[16], which Table A.5 does not assign",
-         1u,
-         {0u, 0u, 1u},
-         3u,
-         6u,
-         {0},
-         0u,
-         0u,
-         0u,
-         JXSV_STATUS_UNSUPPORTED_PROFILE},
-        {"raw mode per packet", 1u, {0u, 0x80u}, 2u, 6u, {0}, 0u, 0u, 1u, JXSV_STATUS_OK},
-        {"cap[8] without Rl",
-         1u,
-         {0u, 0x80u},
-         2u,
-         6u,
-         {0},
-         0u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"quadratic NLT", 1u, {0x20u}, 1u, 6u, {NLT_QUADRATIC}, 7u, 1u, 0u, JXSV_STATUS_OK},
-        {"NLT twice",
-         1u,
-         {0x20u},
-         1u,
-         6u,
-         {NLT_QUADRATIC, NLT_QUADRATIC},
-         14u,
-         1u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"quadratic NLT with the extended length",
-         1u,
-         {0x20u},
-         1u,
-         6u,
-         {0xffu, 0x16u, 0u, 12u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-         14u,
-         1u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"reserved Tnlt",
-         1u,
-         {0x20u},
-         1u,
-         6u,
-         {0xffu, 0x16u, 0u, 5u, 3u, 0u, 0u},
-         7u,
-         1u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"NLT without cap[2]",
-         1u,
-         {0},
-         0u,
-         6u,
-         {NLT_QUADRATIC},
-         7u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"cap[2] with Bw 20",
-         1u,
-         {0x20u},
-         1u,
-         6u,
-         {NLT_QUADRATIC},
-         7u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"Bw 18 without NLT", 1u, {0}, 0u, 6u, {0}, 0u, 1u, 0u, JXSV_STATUS_INVALID_COMBINATION},
-        /* Sd components skip the decomposition: one band each (B.3). */
-        {"CWD", 5u, {0x04u}, 1u, 7u, {CWD(1u)}, 5u, 0u, 0u, JXSV_STATUS_OK},
-        {"CWD with Sd 0",
-         5u,
-         {0x04u},
-         1u,
-         8u,
-         {CWD(0u)},
-         5u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CWD with Sd = Nc",
-         5u,
-         {0x04u},
-         1u,
-         4u,
-         {CWD(4u)},
-         5u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CWD with Lcwd 4",
-         5u,
-         {0x04u},
-         1u,
-         7u,
-         {0xffu, 0x17u, 0u, 4u, 1u, 0u},
-         6u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CWD twice",
-         5u,
-         {0x04u},
-         1u,
-         7u,
-         {CWD(1u), CWD(1u)},
-         10u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CWD with three components",
-         1u,
-         {0x04u},
-         1u,
-         5u,
-         {CWD(1u)},
-         5u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CWD suppressing a subsampled component",
-         4u,
-         {0x04u},
-         1u,
-         6u,
-         {CWD(2u)},
-         5u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"cap[5] without CWD",
-         5u,
-         {0x04u},
-         1u,
-         8u,
-         {0},
-         0u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CTS",
-         1u,
-         {0},
-         0u,
-         6u,
-         {0xffu, 0x18u, 0u, 4u, 0u, 0u},
-         6u,
-         0u,
-         0u,
-         JXSV_STATUS_UNSUPPORTED_PROFILE},
-        {"CTS with Lcts 5",
-         1u,
-         {0},
-         0u,
-         6u,
-         {0xffu, 0x18u, 0u, 5u, 0u, 0u, 0u},
-         7u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CRG", 1u, {0}, 0u, 6u, {CRG_3}, 16u, 0u, 0u, JXSV_STATUS_OK},
-        {"CRG with Lcrg 10",
-         1u,
-         {0},
-         0u,
-         6u,
-         {0xffu, 0x19u, 0u, 10u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-         12u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"CRG twice",
-         1u,
-         {0},
-         0u,
-         6u,
-         {CRG_3, CRG_3},
-         32u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-        {"COM without Tcom",
-         1u,
-         {0},
-         0u,
-         6u,
-         {0xffu, 0x15u, 0u, 2u},
-         4u,
-         0u,
-         0u,
-         JXSV_STATUS_INVALID_COMBINATION},
-    };
-#undef NLT_QUADRATIC
-#undef CWD
-#undef CRG_3
-    uint8_t codestream[CODESTREAM_CAPACITY];
-    size_t index;
-
-    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index)
-    {
-        jxsv_picture_segment_metadata metadata = default_metadata();
-        size_t pih = 0u;
-        size_t size;
-
-        metadata.ppih = 0u;
-        metadata.plev = 0u;
-        metadata.sampling_structure = cases[index].sampling_structure;
-        size = make_marked_codestream(codestream, sizeof(codestream), &metadata, cases[index].cap,
-                                      cases[index].cap_size, cases[index].band_count,
-                                      cases[index].markers, cases[index].markers_size, &pih);
-        CHECK(size != 0u);
-        if (cases[index].nlt_precision != 0u)
-        {
-            codestream[pih + 23u] = 18u;
-            codestream[pih + 24u] = 0x64u;
-        }
-        if (cases[index].raw_mode != 0u)
-        {
-            codestream[pih + 27u] |= 0x40u;
-        }
-        if (expect_check(codestream, size, &metadata, cases[index].expected) != 0)
-        {
-            fprintf(stderr, "case: %s\n", cases[index].what);
-            return 1;
-        }
-    }
-
-    /* The deepest decomposition Table A.7 allows, NL,x 8 and NL,y 6: B.3 gives each 4:4:4
-     * component 2 x 6 + 8 + 1 = 21 bands. */
-    {
-        jxsv_picture_segment_metadata metadata = default_metadata();
-        uint8_t deep[CODESTREAM_CAPACITY + 128u];
-        size_t pih = 0u;
-        size_t size;
-
-        metadata.ppih = 0u;
-        metadata.plev = 0u;
-        metadata.sampling_structure = 1u;
-        size = make_marked_codestream(deep, sizeof(deep), &metadata, NULL, 0u, 3u * 21u, NULL, 0u,
-                                      &pih);
-        CHECK(size != 0u);
-        deep[pih + 26u] = 0x86u;
-        CHECK(expect_check(deep, size, &metadata, JXSV_STATUS_OK) == 0);
-    }
-    return 0;
-}
-
-static void select_profile_metadata(jxsv_picture_segment_metadata *metadata, uint16_t ppih)
-{
-    metadata->ppih = ppih;
-    metadata->sample_bit_depth = 10u;
-    metadata->sampling_structure = 0u;
-    if (ppih == UINT16_C(0x1a00) || ppih == UINT16_C(0x3a40) || ppih == UINT16_C(0x4a40))
-    {
-        metadata->sample_bit_depth = 12u;
-        metadata->sampling_structure = 1u;
-    }
-    else if (ppih == UINT16_C(0x3240) || ppih == UINT16_C(0x4240))
-    {
-        metadata->sample_bit_depth = 12u;
-        metadata->sampling_structure = 3u;
-    }
-    else if (ppih == UINT16_C(0x3e40) || ppih == UINT16_C(0x4e40))
-    {
-        metadata->sample_bit_depth = 12u;
-        metadata->sampling_structure = 5u;
-    }
-}
-
-static int build_registered(const jxsv_picture_segment_metadata *metadata, uint16_t width,
-                            uint16_t height, jxsv_status expected)
-{
-    uint8_t codestream[CODESTREAM_CAPACITY];
-    size_t codestream_size =
-        make_codestream(codestream, sizeof(codestream), metadata, width, height);
-
-    CHECK(codestream_size != 0u);
-    return expect_check(codestream, codestream_size, metadata, expected);
-}
-
-/* Registered and reserved Ppih and Plev codes. Each profile, level, and sublevel's limits are in
- * test_profile_limits, test_level_limits, and test_sublevel_rates. */
-static int test_registered_values_and_resources(void)
-{
-    jxsv_picture_segment_metadata metadata;
-    uint8_t codestream[CODESTREAM_CAPACITY];
-    size_t codestream_size;
-
-    metadata = default_metadata();
-    metadata.ppih = 0u;
-    metadata.plev = 0u;
-    CHECK(build_registered(&metadata, UINT16_MAX, UINT16_MAX, JXSV_STATUS_OK) == 0);
-    /* Part 1 A.4.5 Table A.15: B[c] is 8 to 16. */
-    metadata.sample_bit_depth = 16u;
-    CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_OK) == 0);
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u);
-    codestream[CDT_OFFSET + 4u] = 17u;
-    CHECK(expect_check(codestream, codestream_size, &metadata, JXSV_STATUS_FIELD_OUT_OF_RANGE) ==
-          0);
-    metadata.sample_bit_depth = 17u;
-    CHECK(expect_build_error(&metadata, codestream, codestream_size,
-                             JXSV_STATUS_FIELD_OUT_OF_RANGE) == 0);
-    /* Part 2 A.4.2: the Full sublevel needs a profile. */
-    metadata = default_metadata();
-    metadata.ppih = 0u;
-    metadata.plev = UINT16_C(0x1080);
-    CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_INVALID_COMBINATION) == 0);
-
-    metadata = default_metadata();
-    metadata.ppih = UINT16_C(0x1234);
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u &&
-          expect_check(codestream, codestream_size, &metadata, JXSV_STATUS_RESERVED_VALUE) == 0);
-    metadata = default_metadata();
-    metadata.plev = UINT16_C(0x1404);
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u &&
-          expect_check(codestream, codestream_size, &metadata, JXSV_STATUS_RESERVED_VALUE) == 0);
-    metadata = default_metadata();
-    metadata.plev = UINT16_C(0x1001);
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u &&
-          expect_check(codestream, codestream_size, &metadata, JXSV_STATUS_RESERVED_VALUE) == 0);
-    metadata = default_metadata();
-    metadata.plev = UINT16_C(0x1002);
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u &&
-          expect_check(codestream, codestream_size, &metadata, JXSV_STATUS_RESERVED_VALUE) == 0);
-    metadata = default_metadata();
-    metadata.plev = UINT16_C(0x0804);
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u &&
-          expect_check(codestream, codestream_size, &metadata, JXSV_STATUS_RESERVED_VALUE) == 0);
-    return 0;
-}
-
-/* schar Sampling_Structure codes (ISO/IEC 21122-3:2019 A.5.3.2 Table A.10; 3 is 4:2:0 from the
- * 2024 edition), grouped by the chroma formats of ISO/IEC 21122-2 Table A.4. */
-#define FORMAT_422 (1u << 0u)
-#define FORMAT_444 ((1u << 1u) | (1u << 2u))
-#define FORMAT_420 (1u << 3u)
-#define FORMAT_4224 (1u << 4u)
-#define FORMAT_4444 ((1u << 5u) | (1u << 6u))
-
-/* ISO/IEC 21122-2:2019 Tables A.1 to A.5, and the 4:2:0 profiles of the 2024 registry
- * (docs/capabilities.md). The values are written out here, so a wrong entry in the library's
- * table fails: each chroma format, the 12-bit depth, and the Full sublevel's bpp. */
-static int test_profile_limits(void)
-{
-    static const struct
-    {
-        uint16_t ppih;
-        int twelve_bits;
-        unsigned int formats;
-        unsigned int full_bpp; /* Table A.4, maximum decoded bpp */
-    } profiles[] = {
-        {UINT16_C(0x1500), 0, FORMAT_422, 20u},              /* Light422.10 */
-        {UINT16_C(0x1a00), 1, FORMAT_422 | FORMAT_444, 36u}, /* Light444.12 */
-        {UINT16_C(0x2500), 0, FORMAT_422, 20u},              /* Light-Subline */
-        {UINT16_C(0x3540), 0, FORMAT_422, 20u},              /* Main422.10 */
-        {UINT16_C(0x3a40), 1, FORMAT_422 | FORMAT_444, 36u}, /* Main444.12 */
-        {UINT16_C(0x3e40), 1, FORMAT_422 | FORMAT_444 | FORMAT_4224 | FORMAT_4444, 48u},
-        {UINT16_C(0x4a40), 1, FORMAT_422 | FORMAT_444, 36u}, /* High444.12 */
-        {UINT16_C(0x4e40), 1, FORMAT_422 | FORMAT_444 | FORMAT_4224 | FORMAT_4444, 48u},
-        {UINT16_C(0x3240), 1, FORMAT_420, 18u}, /* Main420.12 */
-        {UINT16_C(0x4240), 1, FORMAT_420, 18u}, /* High420.12 */
-    };
-    /* Level 2k-1 (Table A.6): Rs,max = 133,693,440 grid points per second. */
-    const uint64_t sample_rate = UINT64_C(133693440);
-    size_t index;
-
-    for (index = 0u; index < sizeof(profiles) / sizeof(profiles[0]); ++index)
-    {
-        jxsv_picture_segment_metadata metadata = default_metadata();
-        uint8_t first_format = 0u;
-        uint8_t structure;
-        uint32_t limit;
-
-        metadata.ppih = profiles[index].ppih;
-        metadata.plev = UINT16_C(0x1000);
-        metadata.sample_bit_depth = 8u;
-        for (structure = 0u; structure <= 6u; ++structure)
-        {
-            const int allowed = (profiles[index].formats & (1u << structure)) != 0u;
-
-            metadata.sampling_structure = structure;
-            CHECK(build_registered(&metadata, 1920u, 1080u,
-                                   allowed ? JXSV_STATUS_OK : JXSV_STATUS_UNSUPPORTED_PROFILE) ==
-                  0);
-            if (allowed && first_format == 0u)
-            {
-                first_format = (uint8_t)(structure + 1u);
-            }
-        }
-        metadata.sampling_structure = (uint8_t)(first_format - 1u);
-        metadata.sample_bit_depth = 10u;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_OK) == 0);
-        metadata.sample_bit_depth = 12u;
-        CHECK(build_registered(&metadata, 1920u, 1080u,
-                               profiles[index].twelve_bits ? JXSV_STATUS_OK
-                                                           : JXSV_STATUS_UNSUPPORTED_PROFILE) == 0);
-        metadata.sample_bit_depth = 14u;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_UNSUPPORTED_PROFILE) == 0);
-
-        /* A.4.1: Rt,max = Rs,max x Nbpp bounds the declared bitrate. */
-        metadata.sample_bit_depth = 10u;
-        metadata.plev = UINT16_C(0x1080);
-        limit = (uint32_t)(sample_rate * profiles[index].full_bpp / UINT64_C(1000000));
-        metadata.maximum_bitrate_mbps = limit;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_OK) == 0);
-        metadata.maximum_bitrate_mbps = limit + 1u;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-    }
-    return 0;
-}
-
-#undef FORMAT_422
-#undef FORMAT_444
-#undef FORMAT_420
-#undef FORMAT_4224
-#undef FORMAT_4444
-
-/* ISO/IEC 21122-2:2019 Tables A.6 and A.12, and levels 1k-1 and 5k-1 of the 2024 registry
- * (docs/capabilities.md), each limit probed at its value and one past it. */
-static int test_level_limits(void)
-{
-    static const struct
-    {
-        uint8_t code;
-        uint16_t maximum_width;
-        uint16_t maximum_height;
-        uint32_t maximum_grid_points;
-        uint32_t maximum_sample_rate;
-    } levels[] = {
-        {0x04u, 1280u, 5120u, UINT32_C(2621440), UINT32_C(83558400)},       /* 1k-1 */
-        {0x10u, 2048u, 8192u, UINT32_C(4194304), UINT32_C(133693440)},      /* 2k-1 */
-        {0x20u, 4096u, 16384u, UINT32_C(8912896), UINT32_C(267386880)},     /* 4k-1 */
-        {0x24u, 4096u, 16384u, UINT32_C(16777216), UINT32_C(534773760)},    /* 4k-2 */
-        {0x28u, 4096u, 16384u, UINT32_C(16777216), UINT32_C(1069547520)},   /* 4k-3 */
-        {0x2cu, 5120u, 16384u, UINT32_C(16777216), UINT32_C(534773760)},    /* 5k-1 */
-        {0x30u, 8192u, 32768u, UINT32_C(35651584), UINT32_C(1069547520)},   /* 8k-1 */
-        {0x34u, 8192u, 32768u, UINT32_C(67108864), UINT32_C(2139095040)},   /* 8k-2 */
-        {0x38u, 8192u, 32768u, UINT32_C(67108864), UINT32_C(4278190080)},   /* 8k-3 */
-        {0x40u, 10240u, 40960u, UINT32_C(104857600), UINT32_C(3342336000)}, /* 10k-1 */
-    };
-    size_t index;
-
-    for (index = 0u; index < sizeof(levels) / sizeof(levels[0]); ++index)
-    {
-        jxsv_picture_segment_metadata metadata = default_metadata();
-        const uint32_t grid_points = levels[index].maximum_grid_points;
-        uint32_t width = levels[index].maximum_width;
-        uint32_t height;
-        uint32_t rate;
-        uint32_t rate_height;
-
-        metadata.plev = (uint16_t)(levels[index].code << 8u);
-        /* At one frame per second only the size limits apply. */
-        metadata.frame_rate_numerator = 1u;
-        metadata.frame_rate_denominator = 1u;
-        CHECK(build_registered(&metadata, levels[index].maximum_width, 1u, JXSV_STATUS_OK) == 0);
-        CHECK(build_registered(&metadata, (uint16_t)(levels[index].maximum_width + 1u), 1u,
-                               JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-        CHECK(build_registered(&metadata, 1u, levels[index].maximum_height, JXSV_STATUS_OK) == 0);
-        CHECK(build_registered(&metadata, 1u, (uint16_t)(levels[index].maximum_height + 1u),
-                               JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-
-        /* A picture of exactly Lmax grid points within Wmax and Hmax, then one row more. */
-        while (grid_points % width != 0u || grid_points / width >= levels[index].maximum_height)
-        {
-            --width;
-        }
-        height = grid_points / width;
-        CHECK(build_registered(&metadata, (uint16_t)width, (uint16_t)height, JXSV_STATUS_OK) == 0);
-        CHECK(build_registered(&metadata, (uint16_t)width, (uint16_t)(height + 1u),
-                               JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-
-        /* The sample rate: the tallest picture of that width within Rs,max at an integer frame
-         * rate, then one row more, which stays within Lmax. */
-        rate = (uint32_t)(((uint64_t)levels[index].maximum_sample_rate + grid_points - 1u) /
-                          grid_points);
-        rate_height = levels[index].maximum_sample_rate / rate / width;
-        while ((rate_height + 1u) * width > grid_points)
-        {
-            ++rate;
-            rate_height = levels[index].maximum_sample_rate / rate / width;
-        }
-        metadata.frame_rate_numerator = rate;
-        CHECK(build_registered(&metadata, (uint16_t)width, (uint16_t)rate_height, JXSV_STATUS_OK) ==
-              0);
-        CHECK(build_registered(&metadata, (uint16_t)width, (uint16_t)(rate_height + 1u),
-                               JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-        metadata.frame_rate_numerator = 1u;
-        CHECK(build_registered(&metadata, (uint16_t)width, (uint16_t)(rate_height + 1u),
-                               JXSV_STATUS_OK) == 0);
-    }
-    /* Rs,max counts exact rational rates: 59.94 frames/s fits 2k-1 at 1920x1080, 64.94 does
-     * not. */
-    {
-        jxsv_picture_segment_metadata metadata = default_metadata();
-
-        metadata.plev = UINT16_C(0x1000);
-        metadata.frame_rate_numerator = 60000u;
-        metadata.frame_rate_denominator = 1001u;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_OK) == 0);
-        metadata.frame_rate_numerator = 65000u;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-    }
-    return 0;
-}
-
-/* ISO/IEC 21122-2:2019 Tables A.8 to A.11 give Rt,max at level 2k-1 for Sublev3bpp to
- * Sublev12bpp; Sublev4bpp and Sublev2bpp (2024 registry) follow A.4.1's Rs,max x Nbpp. */
-static int test_sublevel_rates(void)
-{
-    static const struct
-    {
-        uint8_t code;
-        uint32_t maximum_mbps;
-    } sublevels[] = {
-        {0x10u, 1604u}, {0x0cu, 1203u}, {0x08u, 802u}, {0x06u, 534u}, {0x04u, 401u}, {0x03u, 267u},
-    };
-    size_t index;
-
-    for (index = 0u; index < sizeof(sublevels) / sizeof(sublevels[0]); ++index)
-    {
-        jxsv_picture_segment_metadata metadata = default_metadata();
-
-        metadata.plev = (uint16_t)(UINT16_C(0x1000) | sublevels[index].code);
-        metadata.maximum_bitrate_mbps = sublevels[index].maximum_mbps;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_OK) == 0);
-        metadata.maximum_bitrate_mbps = sublevels[index].maximum_mbps + 1u;
-        CHECK(build_registered(&metadata, 1920u, 1080u, JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-    }
-    return 0;
-}
-
-static int expect_oversized_codestream(const jxsv_picture_segment_metadata *metadata,
-                                       size_t maximum)
-{
-    const size_t size = maximum + 1u;
-    uint8_t small[CODESTREAM_CAPACITY];
-    uint8_t output[1] = {0xa5u};
-    uint8_t *large = malloc(size);
-    size_t small_size;
-    size_t written = 7u;
-
-    CHECK(large != NULL);
-    small_size = make_codestream(small, sizeof(small), metadata, 1920u, 1080u);
-    CHECK(small_size != 0u);
-    memcpy(large, small, small_size - 2u);
-    memset(large + small_size - 2u, 0, size - small_size);
-    write_u16(large + maximum - 2u, UINT16_C(0xff11));
-    write_u32(large + PIH_LCOD_OFFSET, (uint32_t)maximum);
-    CHECK(jxsv_picture_segment_build(metadata, large, maximum, output, sizeof(output), &written) ==
-          JXSV_STATUS_BUFFER_TOO_SMALL);
-    CHECK(output[0] == 0xa5u && written == 7u);
-    CHECK(expect_check(large, maximum, metadata, JXSV_STATUS_OK) == 0);
-    write_u16(large + maximum - 2u, 0u);
-    write_u16(large + size - 2u, UINT16_C(0xff11));
-    write_u32(large + PIH_LCOD_OFFSET, (uint32_t)size);
-    CHECK(expect_check(large, size, metadata, JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-    free(large);
-    return 0;
-}
-
-static int test_sublevel_codestream_size(void)
-{
-    const jxsv_picture_segment_metadata metadata = default_metadata();
-
-    return expect_oversized_codestream(&metadata, 1572864u);
-}
-
-static int test_sublev4bpp_limits(void)
-{
-    jxsv_picture_segment_metadata metadata = default_metadata();
-
-    metadata.plev = UINT16_C(0x1006);
-    return expect_oversized_codestream(&metadata, 2097152u);
-}
-
-static int test_sublev2bpp_limits(void)
-{
-    jxsv_picture_segment_metadata metadata = default_metadata();
-
-    metadata.plev = UINT16_C(0x1003);
-    return expect_oversized_codestream(&metadata, 1048576u);
-}
-
-/* jxsv_picture_segment_check reads the boxes first, and reports what fails in them as the
- * parser does. */
-static int test_check_arguments_and_boxes(void)
-{
-    uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
-    size_t segment_size = 0u;
-
-    CHECK(build_default(segment, sizeof(segment), &segment_size) == 0);
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_check(NULL, segment_size) == JXSV_STATUS_INVALID_ARGUMENT);
-    CHECK(jxsv_picture_segment_check(segment, JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE) ==
-          JXSV_STATUS_TRUNCATED_INPUT);
-    CHECK(jxsv_picture_segment_check(segment, JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE - 1u) ==
-          JXSV_STATUS_TRUNCATED_INPUT);
-    /* tcod minutes 60. */
-    segment[27] = 60u;
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_FIELD_OUT_OF_RANGE);
     return 0;
 }
 
@@ -1740,7 +989,7 @@ static int test_sli_marker_refused(void)
 {
     jxsv_picture_segment_metadata metadata = default_metadata();
     jxsv_picture_segment_metadata parsed;
-    jxsv_codestream_view view;
+    jxsv_span view;
     uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
     size_t codestream_size =
@@ -1756,7 +1005,6 @@ static int test_sli_marker_refused(void)
     write_u16(segment + (written - codestream_size) + slh_offset(codestream), UINT16_C(0xff21));
     CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) ==
           JXSV_STATUS_UNSUPPORTED_PROFILE);
-    CHECK(jxsv_picture_segment_check(segment, written) == JXSV_STATUS_UNSUPPORTED_PROFILE);
     write_u16(codestream + slh_offset(codestream), UINT16_C(0xff21));
     CHECK(expect_build_error(&metadata, codestream, codestream_size,
                              JXSV_STATUS_UNSUPPORTED_PROFILE) == 0);
@@ -1787,11 +1035,6 @@ static size_t read_encoder_codestream(const char *name, uint8_t *output, size_t 
     return size;
 }
 
-static uint16_t read_u16(const uint8_t *bytes)
-{
-    return (uint16_t)((uint16_t)((uint16_t)bytes[0] << 8u) | bytes[1]);
-}
-
 /* Sends one picture segment through a packetizer and depacketizer and expects it back. */
 static int round_trip_segment(const uint8_t *segment, size_t segment_size, uint16_t width,
                               uint16_t height, jxsv_transmission_mode transmission,
@@ -1802,30 +1045,28 @@ static int round_trip_segment(const uint8_t *segment, size_t segment_size, uint1
     static uint8_t fragment_bytes[8192];
     static uint8_t reassembly[8192];
     static jxsv_fragment fragments[512];
-    jxsv_slice slices[16];
+    jxsv_span slices[16];
     const jxsv_stream_config config = {
         .transmission_mode = transmission,
         .packetization_mode = packetization,
         .scan_mode = JXSV_SCAN_PROGRESSIVE,
-        .maximum_payload_size = sizeof(payloads[0]),
-        .maximum_picture_size = sizeof(fragment_bytes),
-        .maximum_packets = 512u,
-        .maximum_slices = 16u,
         .width = width,
         .height = height,
     };
+    const jxsv_packetizer_config packetizer_config = {
+        .stream = config,
+        .maximum_payload_size = sizeof(payloads[0]),
+    };
+    const jxsv_span frame = {segment, segment_size};
     jxsv_packetizer packetizer;
     jxsv_depacketizer depacketizer;
     jxsv_depacketizer_result result = {0};
-    jxsv_frame frame = {0};
     jxsv_status status = JXSV_STATUS_IN_PROGRESS;
     size_t count = 0u;
     size_t sent;
 
-    frame.picture_segment[0] = segment;
-    frame.picture_segment_size[0] = segment_size;
-    CHECK(jxsv_packetizer_init(&packetizer, &config, slices, 16u) == JXSV_STATUS_OK);
-    CHECK(jxsv_packetizer_begin_frame(&packetizer, &frame) == JXSV_STATUS_OK);
+    CHECK(jxsv_packetizer_init(&packetizer, &packetizer_config, slices, 16u) == JXSV_STATUS_OK);
+    CHECK(jxsv_packetizer_begin_frame(&packetizer, &frame, 1u) == JXSV_STATUS_OK);
     while (jxsv_packetizer_next(&packetizer, &packets[count]) == JXSV_STATUS_OK)
     {
         memcpy(payloads[count], packets[count].payload_header, JXSV_PAYLOAD_HEADER_SIZE);
@@ -1853,8 +1094,8 @@ static int round_trip_segment(const uint8_t *segment, size_t segment_size, uint1
         status = jxsv_depacketizer_push(&depacketizer, &packet, &result);
         CHECK(status == (sent + 1u == count ? JXSV_STATUS_COMPLETE : JXSV_STATUS_IN_PROGRESS));
     }
-    CHECK(result.picture_segment_size == segment_size &&
-          memcmp(result.picture_segment, segment, segment_size) == 0 &&
+    CHECK(result.picture_segment.size == segment_size &&
+          memcmp(result.picture_segment.data, segment, segment_size) == 0 &&
           result.metadata_mismatches == 0u);
     return 0;
 }
@@ -1866,10 +1107,13 @@ static int test_encoder_codestreams(void)
     {
         const char *name;
         uint8_t bit_depth;
-        uint8_t sampling_structure;
+        jxsv_sampling_structure sampling_structure;
     } encoded[] = {
-        {"main420-nly1.jxs", 12u, 3u}, {"high420-nly2.jxs", 12u, 3u}, {"main422-nly0.jxs", 10u, 0u},
-        {"main422-nly1.jxs", 10u, 0u}, {"main444-nly1.jxs", 8u, 1u},
+        {"main420-nly1.jxs", 12u, JXSV_SAMPLING_YCBCR_420},
+        {"high420-nly2.jxs", 12u, JXSV_SAMPLING_YCBCR_420},
+        {"main422-nly0.jxs", 10u, JXSV_SAMPLING_YCBCR_422},
+        {"main422-nly1.jxs", 10u, JXSV_SAMPLING_YCBCR_422},
+        {"main444-nly1.jxs", 8u, JXSV_SAMPLING_YCBCR_444},
     };
     static uint8_t codestream[8192];
     static uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + sizeof(codestream)];
@@ -1879,79 +1123,182 @@ static int test_encoder_codestreams(void)
     {
         jxsv_picture_segment_metadata metadata = default_metadata();
         jxsv_picture_segment_metadata parsed;
-        jxsv_codestream_view view;
+        jxsv_span view;
         const size_t size =
             read_encoder_codestream(encoded[index].name, codestream, sizeof(codestream));
-        size_t pih;
+        jxsv_codestream_header header;
         size_t written = 0u;
+        size_t mode;
 
-        CHECK(size > 8u);
-        pih = 4u + read_u16(codestream + 4u);
+        CHECK(size != 0u);
+        CHECK(jxsv_codestream_header_parse(codestream, size, &header) == JXSV_STATUS_OK);
         metadata.maximum_bitrate_mbps = 10u;
         metadata.sample_bit_depth = encoded[index].bit_depth;
         metadata.sampling_structure = encoded[index].sampling_structure;
-        metadata.ppih = read_u16(codestream + pih + 8u);
-        metadata.plev = read_u16(codestream + pih + 10u);
+        metadata.ppih = header.ppih;
+        metadata.plev = header.plev;
         CHECK(jxsv_picture_segment_build(&metadata, codestream, size, segment, sizeof(segment),
                                          &written) == JXSV_STATUS_OK);
         CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
               metadata_equal(&parsed, &metadata) && view.size == size);
-        CHECK(jxsv_picture_segment_check(segment, written) == JXSV_STATUS_OK);
-        CHECK(round_trip_segment(segment, written, read_u16(codestream + pih + 12u),
-                                 read_u16(codestream + pih + 14u), JXSV_TRANSMISSION_SEQUENTIAL,
-                                 JXSV_PACKETIZATION_CODESTREAM) == 0);
-        CHECK(round_trip_segment(segment, written, read_u16(codestream + pih + 12u),
-                                 read_u16(codestream + pih + 14u), JXSV_TRANSMISSION_SEQUENTIAL,
-                                 JXSV_PACKETIZATION_SLICE) == 0);
-        CHECK(round_trip_segment(segment, written, read_u16(codestream + pih + 12u),
-                                 read_u16(codestream + pih + 14u), JXSV_TRANSMISSION_ARBITRARY,
-                                 JXSV_PACKETIZATION_SLICE) == 0);
+        for (mode = 0u; mode < 3u; ++mode)
+        {
+            CHECK(round_trip_segment(
+                      segment, written, header.width, header.height,
+                      mode == 2u ? JXSV_TRANSMISSION_ARBITRARY : JXSV_TRANSMISSION_SEQUENTIAL,
+                      mode == 0u ? JXSV_PACKETIZATION_CODESTREAM : JXSV_PACKETIZATION_SLICE) == 0);
+        }
     }
     return 0;
 }
 
-/* ISO/IEC 21122-1:2022 A.4.3 Table A.5 cap[4] and Table A.7 NL,y for 4:2:0 codestreams. */
-static int test_vertical_subsampling_signalling(void)
+/* ISO/IEC 21122-3 A.5.3.2: schar names the bit depth, the components, and their subsampling, so the
+ * builder refuses a schar the codestream contradicts. */
+static int test_builder_sample_characteristics(void)
 {
-    jxsv_picture_segment_metadata metadata = default_metadata();
+    static const jxsv_sampling_structure structures[] = {
+        JXSV_SAMPLING_YCBCR_422,   JXSV_SAMPLING_YCBCR_444,      JXSV_SAMPLING_RGB_444,
+        JXSV_SAMPLING_YCBCR_420,   JXSV_SAMPLING_YCBCR_AUX_4224, JXSV_SAMPLING_YCBCR_AUX_4444,
+        JXSV_SAMPLING_RGB_AUX_4444};
+    /* The codestream does not say whether its components are YCbCr or R'G'B'. */
+    static const unsigned int same_components[] = {0u, 1u, 1u, 3u, 4u, 5u, 5u};
     uint8_t codestream[CODESTREAM_CAPACITY];
-    uint8_t mutated[CODESTREAM_CAPACITY];
-    uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
-    size_t size;
-    size_t written;
+    size_t of_codestream;
+    size_t declared;
+    size_t component;
 
-    select_profile_metadata(&metadata, UINT16_C(0x3240));
-    size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(size != 0u);
-    CHECK(jxsv_picture_segment_build(&metadata, codestream, size, segment, sizeof(segment),
-                                     &written) == JXSV_STATUS_OK);
-    memcpy(mutated, codestream, size);
-    mutated[6] = 0u; /* cap[4] cleared although sy = 2 */
-    CHECK(expect_check(mutated, size, &metadata, JXSV_STATUS_INVALID_COMBINATION) == 0);
-    memcpy(mutated, codestream, size);
-    mutated[7u + 26u] = 0x10u; /* NL,y = 0 with a vertically subsampled component */
-    CHECK(expect_check(mutated, size, &metadata, JXSV_STATUS_INVALID_COMBINATION) == 0);
+    for (of_codestream = 0u; of_codestream < 7u; ++of_codestream)
+    {
+        jxsv_picture_segment_metadata metadata = default_metadata();
+        size_t size;
+
+        metadata.sampling_structure = structures[of_codestream];
+        size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
+        CHECK(size != 0u);
+        for (declared = 0u; declared < 7u; ++declared)
+        {
+            metadata.sampling_structure = structures[declared];
+            if (same_components[declared] == same_components[of_codestream])
+                CHECK(expect_accepted(codestream, size, &metadata) == 0);
+            else
+                CHECK(expect_build_error(&metadata, codestream, size,
+                                         JXSV_STATUS_METADATA_MISMATCH) == 0);
+        }
+    }
+    /* Every component counts, in its depth and in its factors. */
+    for (component = 0u; component < 3u; ++component)
+    {
+        const jxsv_picture_segment_metadata metadata = default_metadata();
+        const size_t size =
+            make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
+
+        CHECK(size != 0u);
+        codestream[CDT_OFFSET + 4u + 2u * component] = 12u;
+        CHECK(expect_build_error(&metadata, codestream, size, JXSV_STATUS_METADATA_MISMATCH) == 0);
+        codestream[CDT_OFFSET + 4u + 2u * component] = 10u;
+        codestream[CDT_OFFSET + 5u + 2u * component] = component == 0u ? 0x21u : 0x11u;
+        CHECK(expect_build_error(&metadata, codestream, size, JXSV_STATUS_METADATA_MISMATCH) == 0);
+    }
     return 0;
 }
 
-/* Rs,max counts grid points per second; an interlaced segment is one field at twice the frame
- * rate. 1920x540 fields exceed 2k-1 (133,693,440/s) at 100 frames/s but not at 60. */
-static int test_interlaced_level_sample_rate(void)
+/* jxsv_codestream_header_parse needs no more than the first slice header. */
+static int test_codestream_header_parse(void)
 {
     jxsv_picture_segment_metadata metadata = default_metadata();
     uint8_t codestream[CODESTREAM_CAPACITY];
+    jxsv_codestream_header header;
+    jxsv_codestream_header unchanged;
     size_t size;
+    size_t header_end;
+    size_t end;
+    size_t index;
 
-    metadata.plev = UINT16_C(0x1000);
-    metadata.frame_rate_numerator = 100u;
-    metadata.frame_rate_denominator = 1u;
-    size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 540u);
+    metadata.sampling_structure = JXSV_SAMPLING_YCBCR_AUX_4224;
+    size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
     CHECK(size != 0u);
-    CHECK(expect_check(codestream, size, &metadata, JXSV_STATUS_OK) == 0);
-    metadata.interlace_mode = 1u;
-    CHECK(expect_check(codestream, size, &metadata, JXSV_STATUS_LIMIT_EXCEEDED) == 0);
-    metadata.frame_rate_numerator = 60u;
-    CHECK(expect_check(codestream, size, &metadata, JXSV_STATUS_OK) == 0);
+    header_end = slh_offset(codestream);
+    CHECK(jxsv_codestream_header_parse(NULL, size, &header) == JXSV_STATUS_INVALID_ARGUMENT);
+    CHECK(jxsv_codestream_header_parse(codestream, size, NULL) == JXSV_STATUS_INVALID_ARGUMENT);
+    for (end = 0u; end <= size; ++end)
+    {
+        const int whole = end == header_end || end >= header_end + 6u;
+
+        memset(&header, 0xa5, sizeof(header));
+        unchanged = header;
+        if (!whole)
+        {
+            const jxsv_status status = jxsv_codestream_header_parse(codestream, end, &header);
+
+            /* A cut between two marker segments looks like a header without the rest. */
+            CHECK(status == JXSV_STATUS_TRUNCATED_INPUT ||
+                  status == JXSV_STATUS_INVALID_COMBINATION);
+            CHECK(memcmp(&header, &unchanged, sizeof(header)) == 0);
+            continue;
+        }
+        CHECK(jxsv_codestream_header_parse(codestream, end, &header) == JXSV_STATUS_OK);
+        /* 1080 lines in one-line precincts, 16 a slice. */
+        CHECK(header.ppih == UINT16_C(0x1500) && header.plev == UINT16_C(0x1004) &&
+              header.width == 1920u && header.height == 1080u && header.component_count == 4u &&
+              header.slice_count == 68u);
+        for (index = 0u; index < JXSV_MAXIMUM_COMPONENTS; ++index)
+        {
+            const int chroma = index == 1u || index == 2u;
+
+            CHECK(header.bit_depth[index] == (index < 4u ? 10u : 0u));
+            CHECK(header.sampling_x[index] == (index < 4u ? (chroma ? 2u : 1u) : 0u));
+            CHECK(header.sampling_y[index] == (index < 4u ? 1u : 0u));
+        }
+    }
+    /* Eight components fit, which the CDT segment then contradicts. Nine do not. */
+    codestream[PIH_NC_OFFSET] = 8u;
+    CHECK(jxsv_codestream_header_parse(codestream, size, &header) ==
+          JXSV_STATUS_INVALID_COMBINATION);
+    codestream[PIH_NC_OFFSET] = 9u;
+    CHECK(jxsv_codestream_header_parse(codestream, size, &header) ==
+          JXSV_STATUS_FIELD_OUT_OF_RANGE);
+    codestream[PIH_NC_OFFSET] = 4u;
+    /* Table A.7 allows NL,x up to 8 with NL,y up to 6. */
+    codestream[PIH_WAVELET_OFFSET] = 0x86u;
+    CHECK(jxsv_codestream_header_parse(codestream, size, &header) == JXSV_STATUS_OK);
+    /* Wf, Hf, and Hsl, each alone, must not be 0. */
+    for (index = 4u; index <= 10u; index += index == 4u ? 2u : 4u)
+    {
+        uint8_t *const field = codestream + PIH_PPIH_OFFSET + index;
+        const uint8_t saved[2] = {field[0], field[1]};
+
+        memset(field, 0, 2u);
+        CHECK(jxsv_codestream_header_parse(codestream, size, &header) ==
+              JXSV_STATUS_FIELD_OUT_OF_RANGE);
+        memcpy(field, saved, 2u);
+    }
+    return 0;
+}
+
+/* The builder writes the boxes before a codestream that already lies in the output. */
+static int test_build_in_place(void)
+{
+    jxsv_picture_segment_metadata metadata = default_metadata();
+    uint8_t expected[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + 36u + CODESTREAM_CAPACITY];
+    uint8_t segment[sizeof(expected)];
+    uint8_t codestream[CODESTREAM_CAPACITY];
+    const size_t size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
+    size_t required = 0u;
+    size_t written = 0u;
+
+    CHECK(size != 0u);
+    metadata.has_mastering_display = 1u;
+    metadata.mastering_display = test_mastering_display();
+    CHECK(jxsv_picture_segment_build(&metadata, codestream, size, expected, sizeof(expected),
+                                     &required) == JXSV_STATUS_OK);
+    memset(segment, 0x5a, sizeof(segment));
+    CHECK(jxsv_picture_segment_size(&metadata, size, &written) == JXSV_STATUS_OK &&
+          written == required);
+    memcpy(segment + written - size, codestream, size);
+    written = 0u;
+    CHECK(jxsv_picture_segment_build(&metadata, segment + required - size, size, segment,
+                                     sizeof(segment), &written) == JXSV_STATUS_OK);
+    CHECK(written == required && memcmp(segment, expected, required) == 0);
     return 0;
 }
 
@@ -1960,8 +1307,6 @@ static int test_interlaced_level_sample_rate(void)
 #define JPTP_BOX_SIZE 14u
 #define CHILD_CAPACITY 64u
 
-/* A mastering display of the kind BT.2100 programmes are graded on: P3 primaries, a D65 white
- * point, 0.005 to 1,000 cd/m2, MaxCLL 1,000 cd/m2, and MaxFALL 400 cd/m2. */
 /* Offsets in a segment that the builder wrote without optional jpvs children. */
 #define SEGMENT_FRAT_OFFSET 20u
 #define SEGMENT_SCHAR_OFFSET 24u
@@ -1971,10 +1316,9 @@ static int test_interlaced_level_sample_rate(void)
 static int test_unknown_frame_rate(void)
 {
     jxsv_picture_segment_metadata metadata = default_metadata();
-    uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
-    jxsv_codestream_view view;
-    size_t codestream_size;
+    uint8_t rebuilt[sizeof(segment)];
+    jxsv_span view;
     size_t segment_size = 0u;
     size_t written = 0u;
 
@@ -1982,7 +1326,7 @@ static int test_unknown_frame_rate(void)
     memset(segment + SEGMENT_FRAT_OFFSET, 0, 4u);
     CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK);
     CHECK(metadata.frame_rate_numerator == 0u && metadata.frame_rate_denominator == 0u &&
-          metadata.interlace_mode == 0u && metadata.sample_bit_depth == 10u);
+          metadata.interlaced == 0u && metadata.sample_bit_depth == 10u);
     /* Framerate_Reserved stays ignored. */
     segment[SEGMENT_FRAT_OFFSET + 1u] = 0x5au;
     CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK &&
@@ -1995,38 +1339,23 @@ static int test_unknown_frame_rate(void)
     CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) ==
           JXSV_STATUS_RESERVED_VALUE);
 
-    /* 1920x1080 at 100 frames/s exceeds level 2k-1's sample rate; at an unknown rate the
-     * limit cannot be checked. */
-    metadata = default_metadata();
-    metadata.frame_rate_numerator = 60u;
-    metadata.frame_rate_denominator = 1u;
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u);
-    CHECK(jxsv_picture_segment_build(&metadata, codestream, codestream_size, segment,
-                                     sizeof(segment), &segment_size) == JXSV_STATUS_OK);
-    write_u32(segment + SEGMENT_FRAT_OFFSET, UINT32_C(0x01000064));
+    write_u32(segment + SEGMENT_FRAT_OFFSET, 0u);
     CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_LIMIT_EXCEEDED);
-    memset(segment + SEGMENT_FRAT_OFFSET, 0, 4u);
-    CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_OK);
-
     /* The builder writes a known frame rate. */
-    CHECK(jxsv_picture_segment_build(&metadata, view.data, view.size, segment, sizeof(segment),
+    CHECK(jxsv_picture_segment_build(&metadata, view.data, view.size, rebuilt, sizeof(rebuilt),
                                      &written) == JXSV_STATUS_FIELD_OUT_OF_RANGE);
     return 0;
 }
 
 /* ISO/IEC 21122-3 A.5.3.2: with Valid_Flag clear, the other schar subfields are 0 and the sample
- * characteristics are not signalled. The codestream's own still meet the profile. */
+ * characteristics are not signalled. */
 static int test_unknown_sample_characteristics(void)
 {
     jxsv_picture_segment_metadata metadata = default_metadata();
-    uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
+    uint8_t rebuilt[sizeof(segment)];
     uint8_t *const cdt = segment + JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CDT_OFFSET;
-    jxsv_codestream_view view;
-    size_t codestream_size;
+    jxsv_span view;
     size_t segment_size = 0u;
     size_t written = 0u;
 
@@ -2045,41 +1374,16 @@ static int test_unknown_sample_characteristics(void)
     write_u16(segment + SEGMENT_SCHAR_OFFSET, UINT16_C(0x0001));
     CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) ==
           JXSV_STATUS_INVALID_COMBINATION);
-    /* Light422.10 allows at most 10 bits: a 12-bit codestream fails the profile either way. */
+    /* A codestream that fits no Sampling_Structure, here with components of different depths, is
+     * read all the same. */
     write_u16(segment + SEGMENT_SCHAR_OFFSET, 0u);
     cdt[4] = 12u;
-    cdt[6] = 12u;
-    cdt[8] = 12u;
     CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_UNSUPPORTED_PROFILE);
-    /* Components of different depths match no Sampling_Structure. */
-    cdt[4] = 10u;
-    cdt[6] = 10u;
-    CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_INVALID_COMBINATION);
-    /* Nor do sampling factors 1x1, 2x1, 1x1. */
-    cdt[8] = 10u;
-    cdt[9] = 0x11u;
-    CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_INVALID_COMBINATION);
-    cdt[9] = 0x21u;
-
-    /* A vertically subsampled 4:2:0 codestream is read without schar saying 4:2:0. */
-    metadata = default_metadata();
-    select_profile_metadata(&metadata, UINT16_C(0x3240));
-    codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(codestream_size != 0u);
-    CHECK(jxsv_picture_segment_build(&metadata, codestream, codestream_size, segment,
-                                     sizeof(segment), &segment_size) == JXSV_STATUS_OK);
-    write_u16(segment + SEGMENT_SCHAR_OFFSET, 0u);
-    CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) == JXSV_STATUS_OK &&
-          metadata.sample_bit_depth == 0u);
-    CHECK(jxsv_picture_segment_check(segment, segment_size) == JXSV_STATUS_OK);
 
     /* The builder writes signalled sample characteristics. */
     metadata = default_metadata();
     metadata.sample_bit_depth = 0u;
-    CHECK(jxsv_picture_segment_build(&metadata, view.data, view.size, segment, sizeof(segment),
+    CHECK(jxsv_picture_segment_build(&metadata, view.data, view.size, rebuilt, sizeof(rebuilt),
                                      &written) == JXSV_STATUS_FIELD_OUT_OF_RANGE);
     return 0;
 }
@@ -2096,7 +1400,7 @@ static size_t make_gray_codestream(uint8_t *output, size_t capacity,
     jxsv_picture_segment_metadata colour = *metadata;
     size_t size;
 
-    colour.sampling_structure = 1u;
+    colour.sampling_structure = JXSV_SAMPLING_YCBCR_444;
     size = make_codestream(output, capacity, &colour, 128u, 64u);
     if (size == 0u)
         return 0u;
@@ -2111,77 +1415,17 @@ static size_t make_gray_codestream(uint8_t *output, size_t capacity,
     return size;
 }
 
-/* One component, 4:0:0. VSF TR-08:2026 Table 1 signals it with schar
- * Sampling_Structure 0; ISO/IEC 21122-2:2019 A.2.1 admits 4:0:0 in every profile it defines. */
+/* One component, 4:0:0. VSF TR-08:2026 Table 1 signals it with schar Sampling_Structure 0. */
 static int test_single_component(void)
 {
-    static uint8_t codestream[CODESTREAM_CAPACITY];
-    static uint8_t mutated[CODESTREAM_CAPACITY];
-    static uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + sizeof(codestream)];
+    uint8_t codestream[CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata metadata = default_metadata();
-    jxsv_picture_segment_metadata parsed;
-    jxsv_codestream_view view;
-    const size_t pih = 6u;
-    size_t size;
-    size_t written = 0u;
+    const size_t size = make_gray_codestream(codestream, sizeof(codestream), &metadata);
 
-    metadata.maximum_bitrate_mbps = 10u;
-    metadata.sample_bit_depth = 8u;
-    metadata.ppih = UINT16_C(0x4a40); /* High444.12 */
-    size = make_gray_codestream(codestream, sizeof(codestream), &metadata);
     CHECK(size != 0u);
-    metadata.sampling_structure = 1u; /* 4:4:4 needs three components */
-    CHECK(expect_check(codestream, size, &metadata, JXSV_STATUS_INVALID_COMBINATION) == 0);
-    metadata.sampling_structure = 0u;
-    CHECK(expect_check(codestream, size, &metadata, JXSV_STATUS_OK) == 0);
-    CHECK(jxsv_picture_segment_build(&metadata, codestream, size, segment, sizeof(segment),
-                                     &written) == JXSV_STATUS_OK);
-    /* Without schar, the codestream's one component reads as code 0 as well. */
-    write_u16(segment + SEGMENT_SCHAR_OFFSET, 0u);
-    CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK &&
-          parsed.sample_bit_depth == 0u);
-
-    /* ISO/IEC 21122-1:2022 F.2: no colour transformation with fewer than three components. */
-    memcpy(mutated, codestream, size);
-    mutated[pih + 25u] = (uint8_t)((mutated[pih + 25u] & 0xf0u) | 1u);
-    CHECK(expect_check(mutated, size, &metadata, JXSV_STATUS_INVALID_COMBINATION) == 0);
-    /* The 4:2:0 profiles postdate ISO/IEC 21122-2:2019; nothing here admits 4:0:0 in them. */
-    memcpy(mutated, codestream, size);
-    write_u16(mutated + pih + 8u, UINT16_C(0x3240));
-    metadata.ppih = UINT16_C(0x3240);
-    CHECK(expect_check(mutated, size, &metadata, JXSV_STATUS_UNSUPPORTED_PROFILE) == 0);
-    return 0;
-}
-
-/* ISO/IEC 21122-1:2022 F.2: a colour transformation (Cpih 1, RCT) needs three components
- * without subsampling, so 4:4:4 may carry one and 4:2:2 may not. */
-static int test_colour_transform(void)
-{
-    static uint8_t codestream[CODESTREAM_CAPACITY];
-    static uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY];
-    /* SOC, then CAP with no capability bytes: PIH starts at 6, and Cpih is its byte 25. */
-    const size_t cpih = 6u + 25u;
-    jxsv_picture_segment_metadata metadata = default_metadata();
-    jxsv_picture_segment_metadata parsed;
-    jxsv_codestream_view view;
-    size_t size;
-    size_t written = 0u;
-
-    select_profile_metadata(&metadata, UINT16_C(0x4a40));
-    CHECK(metadata.sampling_structure == 1u);
-    size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(size != 0u && codestream[6] == 0xffu && codestream[7] == 0x12u && codestream[cpih] == 0u);
-    codestream[cpih] = 1u;
-    CHECK(jxsv_picture_segment_build(&metadata, codestream, size, segment, sizeof(segment),
-                                     &written) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_parse(segment, written, &parsed, &view) == JXSV_STATUS_OK);
-    CHECK(jxsv_picture_segment_check(segment, written) == JXSV_STATUS_OK);
-
-    metadata = default_metadata();
-    size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
-    CHECK(size != 0u && codestream[cpih] == 0u);
-    codestream[cpih] = 1u;
-    CHECK(expect_check(codestream, size, &metadata, JXSV_STATUS_INVALID_COMBINATION) == 0);
+    CHECK(expect_accepted(codestream, size, &metadata) == 0);
+    metadata.sampling_structure = JXSV_SAMPLING_YCBCR_444; /* needs three components */
+    CHECK(expect_build_error(&metadata, codestream, size, JXSV_STATUS_METADATA_MISMATCH) == 0);
     return 0;
 }
 
@@ -2192,7 +1436,7 @@ static int test_colour_specification_method(void)
     static const uint8_t extra[2] = {0u, 0u};
     jxsv_picture_segment_metadata metadata;
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CODESTREAM_CAPACITY + sizeof(extra)];
-    jxsv_codestream_view view;
+    jxsv_span view;
     size_t segment_size = 0u;
     const size_t colr_end = JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE;
 
@@ -2210,25 +1454,6 @@ static int test_colour_specification_method(void)
     CHECK(jxsv_picture_segment_parse(segment, segment_size, &metadata, &view) ==
           JXSV_STATUS_INVALID_COMBINATION);
     return 0;
-}
-
-static jxsv_mastering_display p3_mastering_display(void)
-{
-    jxsv_mastering_display display = {
-        .green_x = 13250u,
-        .green_y = 34500u,
-        .blue_x = 7500u,
-        .blue_y = 3000u,
-        .red_x = 34000u,
-        .red_y = 16000u,
-        .white_point_x = 15635u,
-        .white_point_y = 16450u,
-        .minimum_luminance = 50u,
-        .maximum_luminance = 10000000u,
-        .maximum_content_light_level = 1000u,
-        .maximum_frame_average_light_level = 400u,
-    };
-    return display;
 }
 
 /* Appends a box to the jpvs superbox and grows the superbox's length. */
@@ -2252,7 +1477,7 @@ static int insert_video_support_child(uint8_t *segment, size_t capacity, size_t 
 /* ISO/IEC 21122-3:2019 A.5.3.5 and Figure A.11: dmon follows jxpl inside jpvs, and stores the
  * primaries green, blue, red, then the white point, the minimum luminance before the maximum,
  * MaxCLL, and MaxFALL. */
-static int test_mastering_display(void)
+static int test_dmon_box(void)
 {
     static const uint8_t expected_dmon[DMON_BOX_SIZE] = {
         0x00u, 0x00u, 0x00u, 0x24u, 'd', 'm', 'o', 'n', /* box header */
@@ -2267,7 +1492,7 @@ static int test_mastering_display(void)
     const size_t prefix_size = JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + DMON_BOX_SIZE;
     jxsv_picture_segment_metadata metadata = default_metadata();
     jxsv_picture_segment_metadata parsed = {0};
-    jxsv_codestream_view view = {0};
+    jxsv_span view = {0};
     uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + DMON_BOX_SIZE + CODESTREAM_CAPACITY];
     size_t codestream_size;
@@ -2280,7 +1505,7 @@ static int test_mastering_display(void)
     metadata.matrix_coefficients = 9u;
     metadata.full_range = 0u;
     metadata.has_mastering_display = 1u;
-    metadata.mastering_display = p3_mastering_display();
+    metadata.mastering_display = test_mastering_display();
     codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
     CHECK(codestream_size != 0u);
     CHECK(jxsv_picture_segment_size(&metadata, codestream_size, &required) == JXSV_STATUS_OK &&
@@ -2323,7 +1548,7 @@ static int test_mastering_display_example(void)
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + DMON_BOX_SIZE + CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata parsed = {0};
     const jxsv_mastering_display *display = &parsed.mastering_display;
-    jxsv_codestream_view view = {0};
+    jxsv_span view = {0};
     size_t size = 0u;
 
     CHECK(build_default(segment, sizeof(segment), &size) == 0);
@@ -2354,7 +1579,7 @@ static int test_video_support_children(void)
         segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + CHILD_CAPACITY + CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata expected;
     jxsv_picture_segment_metadata parsed;
-    jxsv_codestream_view view;
+    jxsv_span view;
     size_t codestream_size;
     size_t prefix_size = 0u;
     size_t size = 0u;
@@ -2396,7 +1621,7 @@ static int test_all_optional_children(void)
         JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + BMDM_BOX_SIZE + DMON_BOX_SIZE + JPTP_BOX_SIZE;
     jxsv_picture_segment_metadata metadata = default_metadata();
     jxsv_picture_segment_metadata parsed = {0};
-    jxsv_codestream_view view = {0};
+    jxsv_span view = {0};
     uint8_t codestream[CODESTREAM_CAPACITY];
     uint8_t segment[JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE + BMDM_BOX_SIZE + DMON_BOX_SIZE +
                     JPTP_BOX_SIZE + CODESTREAM_CAPACITY];
@@ -2409,7 +1634,7 @@ static int test_all_optional_children(void)
     metadata.buffer_model.horizontal_blanking_coefficient_groups = 280u;
     metadata.buffer_model.vertical_blanking_coefficient_groups = 45u;
     metadata.has_mastering_display = 1u;
-    metadata.mastering_display = p3_mastering_display();
+    metadata.mastering_display = test_mastering_display();
     metadata.has_transport_parameters = 1u;
     metadata.transport_parameters.slices_per_processing_unit = 8u;
     metadata.transport_parameters.parallel_processing_units = 2u;
@@ -2438,7 +1663,7 @@ static int expect_child_status(const uint8_t *box, size_t box_size, jxsv_status 
                     CODESTREAM_CAPACITY];
     jxsv_picture_segment_metadata metadata = default_metadata();
     const jxsv_picture_segment_metadata unchanged = metadata;
-    jxsv_codestream_view view = {(const uint8_t *)(uintptr_t)1u, 99u};
+    jxsv_span view = {(const uint8_t *)(uintptr_t)1u, 99u};
     size_t size = 0u;
 
     CHECK(build_default(segment, sizeof(segment), &size) == 0);
@@ -2446,8 +1671,11 @@ static int expect_child_status(const uint8_t *box, size_t box_size, jxsv_status 
     CHECK(jxsv_picture_segment_parse(segment, size, &metadata, &view) == expected);
     if (expected == JXSV_STATUS_OK)
     {
-        /* The box changes nothing the parser reports. */
-        CHECK(metadata_equal(&metadata, &unchanged) && view.data == segment + size - view.size &&
+        /* The boxes change none of the other values. */
+        CHECK(metadata.maximum_bitrate_mbps == unchanged.maximum_bitrate_mbps &&
+              metadata.sample_bit_depth == unchanged.sample_bit_depth &&
+              metadata.colour_primaries == unchanged.colour_primaries &&
+              view.data == segment + size - view.size &&
               view.size == size - JXSV_PICTURE_SEGMENT_MINIMUM_PREFIX_SIZE - box_size);
         return 0;
     }
@@ -2489,7 +1717,7 @@ static int test_video_support_errors(void)
 
     /* Take a valid dmon box from the builder, then repeat it and break its fields. */
     metadata.has_mastering_display = 1u;
-    metadata.mastering_display = p3_mastering_display();
+    metadata.mastering_display = test_mastering_display();
     codestream_size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
     CHECK(codestream_size != 0u);
     CHECK(jxsv_picture_segment_build(&metadata, codestream, codestream_size, segment,
@@ -2516,8 +1744,9 @@ static int test_video_support_errors(void)
     return 0;
 }
 
-/* Figure A.7 shows each optional child once, in the order bmdm, dmon, jptp. Rd, Tseq, and MTU
- * are 0 and Tbmd at most 2; other values are reserved (Tables A.12, A.14, and A.15). */
+/* Each optional child comes at most once. A.5.3.1 fixes the places of jpvi and jxpl only, so the
+ * others are read in any order. Rd, Tseq, and MTU are 0 and Tbmd at most 2; other values are
+ * reserved (Tables A.12, A.14, and A.15). */
 static int test_optional_child_errors(void)
 {
     static const uint8_t bmdm[BMDM_BOX_SIZE] = {0u,  0u, 0u, 14u, 'b', 'm', 'd',
@@ -2554,17 +1783,17 @@ static int test_optional_child_errors(void)
     boxes[12] = 1u; /* MTU 256 */
     CHECK(expect_child_status(boxes, sizeof(jptp), JXSV_STATUS_RESERVED_VALUE) == 0);
 
-#define CHECK_ORDER(first, second)                                                                 \
+#define CHECK_PAIR(first, second, expected)                                                        \
     memcpy(boxes, first, sizeof(first));                                                           \
     memcpy(boxes + sizeof(first), second, sizeof(second));                                         \
-    CHECK(expect_child_status(boxes, sizeof(first) + sizeof(second),                               \
-                              JXSV_STATUS_INVALID_COMBINATION) == 0)
-    CHECK_ORDER(bmdm, bmdm);
-    CHECK_ORDER(jptp, jptp);
-    CHECK_ORDER(dmon, bmdm);
-    CHECK_ORDER(jptp, bmdm);
-    CHECK_ORDER(jptp, dmon);
-#undef CHECK_ORDER
+    CHECK(expect_child_status(boxes, sizeof(first) + sizeof(second), (expected)) == 0)
+    CHECK_PAIR(bmdm, bmdm, JXSV_STATUS_INVALID_COMBINATION);
+    CHECK_PAIR(dmon, dmon, JXSV_STATUS_INVALID_COMBINATION);
+    CHECK_PAIR(jptp, jptp, JXSV_STATUS_INVALID_COMBINATION);
+    CHECK_PAIR(dmon, bmdm, JXSV_STATUS_OK);
+    CHECK_PAIR(jptp, bmdm, JXSV_STATUS_OK);
+    CHECK_PAIR(jptp, dmon, JXSV_STATUS_OK);
+#undef CHECK_PAIR
     return 0;
 }
 
@@ -2576,7 +1805,7 @@ static int test_optional_child_builder_errors(void)
         make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
 
     CHECK(codestream_size != 0u);
-    metadata.mastering_display = p3_mastering_display();
+    metadata.mastering_display = test_mastering_display();
     metadata.has_mastering_display = 2u;
     CHECK(expect_build_error(&metadata, codestream, codestream_size,
                              JXSV_STATUS_FIELD_OUT_OF_RANGE) == 0);
@@ -2584,7 +1813,7 @@ static int test_optional_child_builder_errors(void)
     metadata.mastering_display.white_point_y = 50001u;
     CHECK(expect_build_error(&metadata, codestream, codestream_size,
                              JXSV_STATUS_FIELD_OUT_OF_RANGE) == 0);
-    metadata.mastering_display = p3_mastering_display();
+    metadata.mastering_display = test_mastering_display();
     metadata.mastering_display.minimum_luminance = metadata.mastering_display.maximum_luminance;
     CHECK(expect_build_error(&metadata, codestream, codestream_size,
                              JXSV_STATUS_INVALID_COMBINATION) == 0);
@@ -2638,20 +1867,16 @@ static int test_prefix_size(void)
 
 int main(void)
 {
-    return test_vectors() || test_frame_rates() || test_interlace_modes() ||
+    return test_vectors() || test_frame_rates() || test_interlaced_flag() ||
            test_builder_errors() || test_parser_errors() || test_parser_ignores_reserved_fields() ||
            test_unavailable_timecode() || test_build_timecode() ||
-           test_codestream_header_errors() || test_registered_values_and_resources() ||
-           test_profile_limits() || test_level_limits() || test_sublevel_rates() ||
-           test_sublevel_codestream_size() || test_sublev4bpp_limits() ||
-           test_sublev2bpp_limits() || test_check_arguments_and_boxes() ||
-           test_sli_marker_refused() || test_encoder_codestreams() ||
-           test_vertical_subsampling_signalling() || test_interlaced_level_sample_rate() ||
-           test_mastering_display() || test_mastering_display_example() ||
-           test_video_support_children() || test_video_support_errors() ||
-           test_all_optional_children() || test_optional_child_errors() ||
-           test_optional_child_builder_errors() || test_prefix_size() ||
-           test_unknown_frame_rate() || test_unknown_sample_characteristics() ||
-           test_colour_specification_method() || test_single_component() ||
-           test_colour_transform() || test_capabilities_and_optional_markers();
+           test_codestream_header_errors() || test_codestream_header_parse() ||
+           test_builder_sample_characteristics() || test_build_in_place() ||
+           test_sli_marker_refused() || test_encoder_codestreams() || test_dmon_box() ||
+           test_mastering_display_example() || test_video_support_children() ||
+           test_video_support_errors() || test_all_optional_children() ||
+           test_optional_child_errors() || test_optional_child_builder_errors() ||
+           test_prefix_size() || test_unknown_frame_rate() ||
+           test_unknown_sample_characteristics() || test_colour_specification_method() ||
+           test_single_component();
 }

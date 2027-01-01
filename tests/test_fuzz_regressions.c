@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Jori Hinderfeld
 
+/* Replays the seeds and past findings of one fuzz target, without libFuzzer. */
+
 #include "../fuzz/fuzz_common.h"
+
+#include "test_check.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,66 +18,44 @@ static int run_file(const char *path, void (*run)(const uint8_t *, size_t))
     long length;
     size_t size;
 
-    if (file == NULL || fseek(file, 0L, SEEK_END) != 0 || (length = ftell(file)) < 0L ||
-        fseek(file, 0L, SEEK_SET) != 0)
-    {
-        if (file != NULL)
-        {
-            fclose(file);
-        }
-        return 1;
-    }
+    CHECK(file != NULL && fseek(file, 0L, SEEK_END) == 0);
+    length = ftell(file);
+    CHECK(length >= 0L && fseek(file, 0L, SEEK_SET) == 0);
+    /* An exact allocation, so that a read past the input is one past the buffer. */
     size = (size_t)length;
     data = malloc(size != 0u ? size : 1u);
-    if (data == NULL || fread(data, 1u, size, file) != size || ferror(file) != 0 ||
-        fclose(file) != 0)
-    {
-        free(data);
-        return 1;
-    }
+    CHECK(data != NULL && fread(data, 1u, size, file) == size && fclose(file) == 0);
     run(data, size);
     free(data);
     return 0;
 }
 
-static void fuzz_packetizer_modes(const uint8_t *data, size_t size)
+int main(int argc, char **argv)
 {
-    uint8_t *selected;
-    uint8_t selector;
-
-    if (size <= 20u)
+    static const struct
     {
-        jxsv_fuzz_packetizer_input(data, size);
-        return;
-    }
-    selected = malloc(size + 1u);
-    if (selected == NULL)
-        abort();
-    memcpy(selected + 1u, data, size);
-    for (selector = 0u; selector < 9u; ++selector)
+        const char *name;
+        void (*run)(const uint8_t *, size_t);
+    } targets[] = {
+        {"payload-header", jxsv_fuzz_payload_header_input},
+        {"picture-segment", jxsv_fuzz_picture_segment_input},
+        {"packetizer", jxsv_fuzz_packetizer_input},
+        {"depacketizer", jxsv_fuzz_depacketizer_input},
+        {"media-parameters", jxsv_fuzz_media_parameters_input},
+    };
+    size_t target = 0u;
+    int index;
+
+    CHECK(argc > 2);
+    while (target < sizeof(targets) / sizeof(targets[0]) &&
+           strcmp(argv[1], targets[target].name) != 0)
     {
-        const unsigned int scan = selector / 3u;
-
-        selected[0] = (uint8_t)(0x80u | selector);
-        selected[21] = (uint8_t)((selected[21] & 0x3fu) | (scan << 6u));
-        jxsv_fuzz_packetizer_input(selected, size + 1u);
+        ++target;
     }
-    free(selected);
-}
-
-int main(void)
-{
-    return run_file(JXSV_FUZZ_CORPUS "/payload-header/valid-slice",
-                    jxsv_fuzz_payload_header_input) ||
-           run_file(JXSV_FUZZ_CORPUS "/picture-segment/truncated-prefix",
-                    jxsv_fuzz_picture_segment_input) ||
-           run_file(JXSV_FUZZ_CORPUS "/picture-segment/valid-structural-header.bin",
-                    jxsv_fuzz_picture_segment_input) ||
-           run_file(JXSV_FUZZ_CORPUS "/picture-segment/invalid-pih-length.bin",
-                    jxsv_fuzz_picture_segment_input) ||
-           run_file(JXSV_FUZZ_CORPUS "/depacketizer/unsupported-record",
-                    jxsv_fuzz_depacketizer_input) ||
-           run_file(JXSV_FUZZ_CORPUS "/picture-segment/valid-structural-header.bin",
-                    fuzz_packetizer_modes) ||
-           run_file(JXSV_FUZZ_CORPUS "/media-parameters/valid", jxsv_fuzz_media_parameters_input);
+    CHECK(target < sizeof(targets) / sizeof(targets[0]));
+    for (index = 2; index < argc; ++index)
+    {
+        CHECK(run_file(argv[index], targets[target].run) == 0);
+    }
+    return 0;
 }

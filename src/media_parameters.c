@@ -5,63 +5,235 @@
 
 #include <string.h>
 
-typedef struct name_u16
+#define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
+
+typedef struct named_value
 {
     const char *name;
     uint16_t value;
-} name_u16;
+} named_value;
 
-typedef struct name_u8
-{
-    const char *name;
-    uint8_t value;
-} name_u8;
-
-static const name_u16 profiles[] = {
+/* The profile, level, and sublevel names of ISO/IEC 21122-2, and TDC444.12 from VSF TR-08:2026
+ * Table 1. */
+static const named_value profiles[] = {
     {"Unrestricted", 0x0000u},        {"Light422.10", 0x1500u}, {"Light444.12", 0x1a00u},
     {"Light-Subline422.10", 0x2500u}, {"Main420.12", 0x3240u},  {"Main422.10", 0x3540u},
     {"Main444.12", 0x3a40u},          {"Main4444.12", 0x3e40u}, {"High420.12", 0x4240u},
-    {"High444.12", 0x4a40u},          {"High4444.12", 0x4e40u},
+    {"High444.12", 0x4a40u},          {"High4444.12", 0x4e40u}, {"TDC444.12", 0x4a45u},
 };
 
-static const name_u8 levels[] = {
+static const named_value levels[] = {
     {"Unrestricted", 0x00u}, {"1k-1", 0x04u}, {"2k-1", 0x10u},  {"4k-1", 0x20u},
     {"4k-2", 0x24u},         {"4k-3", 0x28u}, {"5k-1", 0x2cu},  {"8k-1", 0x30u},
     {"8k-2", 0x34u},         {"8k-3", 0x38u}, {"10k-1", 0x40u},
 };
 
-static const name_u8 sublevels[] = {
+static const named_value sublevels[] = {
     {"Unrestricted", 0x00u}, {"Full", 0x80u},       {"Sublev12bpp", 0x10u}, {"Sublev9bpp", 0x0cu},
     {"Sublev6bpp", 0x08u},   {"Sublev4bpp", 0x06u}, {"Sublev3bpp", 0x04u},  {"Sublev2bpp", 0x03u},
 };
 
-static const char *const sampling_names[] = {
-    "YCbCr-4:4:4",   "YCbCr-4:2:2", "YCbCr-4:2:0", "CLYCbCr-4:4:4", "CLYCbCr-4:2:2",
-    "CLYCbCr-4:2:0", "ICtCp-4:4:4", "ICtCp-4:2:2", "ICtCp-4:2:0",   "RGB",
-    "XYZ",           "KEY",         "UNSPECIFIED",
+static const named_value samplings[] = {
+    {"YCbCr-4:4:4", JXSV_MEDIA_SAMPLING_YCBCR_444},
+    {"YCbCr-4:2:2", JXSV_MEDIA_SAMPLING_YCBCR_422},
+    {"YCbCr-4:2:0", JXSV_MEDIA_SAMPLING_YCBCR_420},
+    {"CLYCbCr-4:4:4", JXSV_MEDIA_SAMPLING_CLYCBCR_444},
+    {"CLYCbCr-4:2:2", JXSV_MEDIA_SAMPLING_CLYCBCR_422},
+    {"CLYCbCr-4:2:0", JXSV_MEDIA_SAMPLING_CLYCBCR_420},
+    {"ICtCp-4:4:4", JXSV_MEDIA_SAMPLING_ICTCP_444},
+    {"ICtCp-4:2:2", JXSV_MEDIA_SAMPLING_ICTCP_422},
+    {"ICtCp-4:2:0", JXSV_MEDIA_SAMPLING_ICTCP_420},
+    {"RGB", JXSV_MEDIA_SAMPLING_RGB},
+    {"XYZ", JXSV_MEDIA_SAMPLING_XYZ},
+    {"KEY", JXSV_MEDIA_SAMPLING_KEY},
+    {"UNSPECIFIED", JXSV_MEDIA_SAMPLING_UNSPECIFIED},
 };
 
-static const char *const color_names[] = {
-    "BT601-5", "BT709-2",  "SMPTE240M", "BT601", "BT709",       "BT2020",
-    "BT2100",  "ST2065-1", "ST2065-3",  "XYZ",   "UNSPECIFIED",
+static const named_value colorimetries[] = {
+    {"BT601-5", JXSV_MEDIA_COLORIMETRY_BT601_5},
+    {"BT709-2", JXSV_MEDIA_COLORIMETRY_BT709_2},
+    {"SMPTE240M", JXSV_MEDIA_COLORIMETRY_SMPTE240M},
+    {"BT601", JXSV_MEDIA_COLORIMETRY_BT601},
+    {"BT709", JXSV_MEDIA_COLORIMETRY_BT709},
+    {"BT2020", JXSV_MEDIA_COLORIMETRY_BT2020},
+    {"BT2100", JXSV_MEDIA_COLORIMETRY_BT2100},
+    {"ST2065-1", JXSV_MEDIA_COLORIMETRY_ST2065_1},
+    {"ST2065-3", JXSV_MEDIA_COLORIMETRY_ST2065_3},
+    {"XYZ", JXSV_MEDIA_COLORIMETRY_XYZ},
+    {"UNSPECIFIED", JXSV_MEDIA_COLORIMETRY_UNSPECIFIED},
 };
 
-static const char *const tcs_names[] = {"SDR", "PQ", "HLG", "UNSPECIFIED"};
-static const char *const range_names[] = {"NARROW", "FULLPROTECT", "FULL"};
+static const named_value tcs_values[] = {
+    {"SDR", JXSV_MEDIA_TCS_SDR},
+    {"PQ", JXSV_MEDIA_TCS_PQ},
+    {"HLG", JXSV_MEDIA_TCS_HLG},
+    {"UNSPECIFIED", JXSV_MEDIA_TCS_UNSPECIFIED},
+};
 
-#define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
+static const named_value ranges[] = {
+    {"NARROW", JXSV_MEDIA_RANGE_NARROW},
+    {"FULLPROTECT", JXSV_MEDIA_RANGE_FULLPROTECT},
+    {"FULL", JXSV_MEDIA_RANGE_FULL},
+};
 
-/* RFC 9134 section 7.1: the RTP timestamp clock rate. */
-#define JXSV_RTP_CLOCK_RATE 90000u
-/* RFC 9134 section 7.1: width and height are 1 to 32767. */
-#define JXSV_MAXIMUM_DIMENSION 32767u
-/* The JXSV_MEDIA_* bits `present` may hold: every parameter section 7.1 defines but rate, which
- * has one legal value and belongs in a=rtpmap (section 8.1). */
-#define JXSV_MEDIA_PRESENT_BITS (UINT32_C(0xffff) & ~(uint32_t)JXSV_MEDIA_RATE)
+typedef enum parameter_kind
+{
+    KIND_NUMBER, /* minimum to maximum */
+    KIND_NAME,   /* one of names */
+    KIND_FLAG,   /* no value */
+    KIND_RATIO   /* exactframerate */
+} parameter_kind;
+
+/* The a=fmtp parameters of RFC 9134 section 7.1. Entry i has the presence bit 1 << i. */
+static const struct parameter
+{
+    const char *name;
+    parameter_kind kind;
+    uint32_t minimum;
+    uint32_t maximum;
+    const named_value *names;
+    size_t name_count;
+} table[] = {
+    {"rate", KIND_NUMBER, 90000u, 90000u, NULL, 0u},
+    {"packetmode", KIND_NUMBER, 0u, 1u, NULL, 0u},
+    {"transmode", KIND_NUMBER, 0u, 1u, NULL, 0u},
+    {"profile", KIND_NAME, 0u, 0u, profiles, COUNT_OF(profiles)},
+    {"level", KIND_NAME, 0u, 0u, levels, COUNT_OF(levels)},
+    {"sublevel", KIND_NAME, 0u, 0u, sublevels, COUNT_OF(sublevels)},
+    {"depth", KIND_NUMBER, 1u, UINT8_MAX, NULL, 0u},
+    {"width", KIND_NUMBER, 1u, 32767u, NULL, 0u},
+    {"height", KIND_NUMBER, 1u, 32767u, NULL, 0u},
+    {"exactframerate", KIND_RATIO, 0u, 0u, NULL, 0u},
+    {"interlace", KIND_FLAG, 0u, 0u, NULL, 0u},
+    {"segmented", KIND_FLAG, 0u, 0u, NULL, 0u},
+    {"sampling", KIND_NAME, 0u, 0u, samplings, COUNT_OF(samplings)},
+    {"colorimetry", KIND_NAME, 0u, 0u, colorimetries, COUNT_OF(colorimetries)},
+    {"TCS", KIND_NAME, 0u, 0u, tcs_values, COUNT_OF(tcs_values)},
+    {"RANGE", KIND_NAME, 0u, 0u, ranges, COUNT_OF(ranges)},
+};
+
+#define PARAMETER_COUNT COUNT_OF(table)
+#define BIT(index) (UINT32_C(1) << (index))
+/* What `present` may hold: every parameter but rate, which belongs in a=rtpmap (section 8.1). */
+#define PRESENT_BITS ((BIT(PARAMETER_COUNT) - 1u) & ~(uint32_t)JXSV_MEDIA_RATE)
 
 static int is_present(const jxsv_media_parameters *parameters, uint32_t bit)
 {
     return (parameters->present & bit) != 0u;
+}
+
+/* The one place that maps a presence bit to its field. exactframerate has two fields and the flags
+ * none, so they read as 0. */
+static uint32_t get_value(const jxsv_media_parameters *parameters, uint32_t bit)
+{
+    switch (bit)
+    {
+    case JXSV_MEDIA_PACKETMODE:
+        return parameters->packetmode;
+    case JXSV_MEDIA_TRANSMODE:
+        return parameters->transmode;
+    case JXSV_MEDIA_PROFILE:
+        return parameters->profile;
+    case JXSV_MEDIA_LEVEL:
+        return parameters->level;
+    case JXSV_MEDIA_SUBLEVEL:
+        return parameters->sublevel;
+    case JXSV_MEDIA_DEPTH:
+        return parameters->depth;
+    case JXSV_MEDIA_WIDTH:
+        return parameters->width;
+    case JXSV_MEDIA_HEIGHT:
+        return parameters->height;
+    case JXSV_MEDIA_SAMPLING:
+        return (uint32_t)parameters->sampling;
+    case JXSV_MEDIA_COLORIMETRY:
+        return (uint32_t)parameters->colorimetry;
+    case JXSV_MEDIA_TCS:
+        return (uint32_t)parameters->tcs;
+    case JXSV_MEDIA_RANGE:
+        return (uint32_t)parameters->range;
+    default:
+        return 0u;
+    }
+}
+
+/* value is one the table admits, so it fits the field. */
+static void set_value(jxsv_media_parameters *parameters, uint32_t bit, uint32_t value)
+{
+    switch (bit)
+    {
+    case JXSV_MEDIA_PACKETMODE:
+        parameters->packetmode = (uint8_t)value;
+        break;
+    case JXSV_MEDIA_TRANSMODE:
+        parameters->transmode = (uint8_t)value;
+        break;
+    case JXSV_MEDIA_PROFILE:
+        parameters->profile = (uint16_t)value;
+        break;
+    case JXSV_MEDIA_LEVEL:
+        parameters->level = (uint8_t)value;
+        break;
+    case JXSV_MEDIA_SUBLEVEL:
+        parameters->sublevel = (uint8_t)value;
+        break;
+    case JXSV_MEDIA_DEPTH:
+        parameters->depth = (uint8_t)value;
+        break;
+    case JXSV_MEDIA_WIDTH:
+        parameters->width = (uint16_t)value;
+        break;
+    case JXSV_MEDIA_HEIGHT:
+        parameters->height = (uint16_t)value;
+        break;
+    case JXSV_MEDIA_SAMPLING:
+        parameters->sampling = (jxsv_media_sampling)value;
+        break;
+    case JXSV_MEDIA_COLORIMETRY:
+        parameters->colorimetry = (jxsv_media_colorimetry)value;
+        break;
+    case JXSV_MEDIA_TCS:
+        parameters->tcs = (jxsv_media_tcs)value;
+        break;
+    case JXSV_MEDIA_RANGE:
+        parameters->range = (jxsv_media_range)value;
+        break;
+    default: /* rate is only checked. */
+        break;
+    }
+}
+
+static const char *name_of(const struct parameter *entry, uint32_t value)
+{
+    size_t index;
+
+    for (index = 0u; index < entry->name_count; ++index)
+    {
+        if (entry->names[index].value == value)
+        {
+            return entry->names[index].name;
+        }
+    }
+    return NULL;
+}
+
+/* The values RFC 9134 section 7.1 assumes when a parameter is left out: transmode 1, and RANGE
+ * NARROW, or FULL with colorimetry=UNSPECIFIED. */
+static uint8_t transmode_in_effect(const jxsv_media_parameters *parameters)
+{
+    return is_present(parameters, JXSV_MEDIA_TRANSMODE) ? parameters->transmode : 1u;
+}
+
+static jxsv_media_range range_in_effect(const jxsv_media_parameters *parameters)
+{
+    if (is_present(parameters, JXSV_MEDIA_RANGE))
+    {
+        return parameters->range;
+    }
+    return is_present(parameters, JXSV_MEDIA_COLORIMETRY) &&
+                   parameters->colorimetry == JXSV_MEDIA_COLORIMETRY_UNSPECIFIED
+               ? JXSV_MEDIA_RANGE_FULL
+               : JXSV_MEDIA_RANGE_NARROW;
 }
 
 /* ISO/IEC 21122-3:2019 A.5.3.2 and A.5.3.3: frat = 0 and a clear schar Valid_Flag leave the frame
@@ -77,210 +249,128 @@ static int payload_gives_sample_characteristics(const jxsv_picture_segment_metad
     return metadata->sample_bit_depth != 0u;
 }
 
-static const char *find_u16_name(const name_u16 *names, size_t count, uint16_t value)
-{
-    size_t index;
+/* Rec. ITU-T H.273 (07/2024) code 2 is "Unspecified" in Tables 2, 3, and 4: the payload leaves
+ * the value to the application, so it agrees with any declaration. */
+#define JXSV_CICP_UNSPECIFIED 2u
+/* H.273 Table 4: the identity matrix, which R'G'B' samples carry, and the matrices that say how
+ * luminance is carried: BT.2020 constant luminance, the chromaticity-derived one, and BT.2100
+ * ICtCp. */
+#define JXSV_CICP_IDENTITY_MATRIX 0u
+#define JXSV_CICP_BT2020_CONSTANT 10u
+#define JXSV_CICP_DERIVED_CONSTANT 13u
+#define JXSV_CICP_ICTCP 14u
 
-    for (index = 0u; index < count; ++index)
+/* RFC 9134 section 7.1 names YCbCr for non-constant luminance, CLYCbCr for constant luminance, and
+ * ICtCp for constant intensity. */
+static int sampling_matches_matrix(jxsv_media_sampling sampling, uint16_t matrix)
+{
+    const int constant =
+        matrix == JXSV_CICP_BT2020_CONSTANT || matrix == JXSV_CICP_DERIVED_CONSTANT;
+
+    if (matrix == JXSV_CICP_UNSPECIFIED)
     {
-        if (names[index].value == value)
-        {
-            return names[index].name;
-        }
+        return 1;
     }
-    return NULL;
+    switch (sampling)
+    {
+    case JXSV_MEDIA_SAMPLING_YCBCR_444:
+    case JXSV_MEDIA_SAMPLING_YCBCR_422:
+    case JXSV_MEDIA_SAMPLING_YCBCR_420:
+        return !constant && matrix != JXSV_CICP_ICTCP;
+    case JXSV_MEDIA_SAMPLING_CLYCBCR_444:
+    case JXSV_MEDIA_SAMPLING_CLYCBCR_422:
+    case JXSV_MEDIA_SAMPLING_CLYCBCR_420:
+        return constant;
+    case JXSV_MEDIA_SAMPLING_ICTCP_444:
+    case JXSV_MEDIA_SAMPLING_ICTCP_422:
+    case JXSV_MEDIA_SAMPLING_ICTCP_420:
+        return matrix == JXSV_CICP_ICTCP;
+    default:
+        return 1;
+    }
 }
 
-static const char *find_u8_name(const name_u8 *names, size_t count, uint8_t value)
+static int is_rgb(jxsv_sampling_structure structure)
 {
-    size_t index;
-
-    for (index = 0u; index < count; ++index)
-    {
-        if (names[index].value == value)
-        {
-            return names[index].name;
-        }
-    }
-    return NULL;
+    return structure == JXSV_SAMPLING_RGB_444 || structure == JXSV_SAMPLING_RGB_AUX_4444;
 }
 
-static const char *profile_name(uint16_t code)
-{
-    return find_u16_name(profiles, COUNT_OF(profiles), code);
-}
-
-static const char *level_name(uint8_t code) { return find_u8_name(levels, COUNT_OF(levels), code); }
-
-static const char *sublevel_name(uint8_t code)
-{
-    return find_u8_name(sublevels, COUNT_OF(sublevels), code);
-}
-
-/* A copy that keeps the values `present` names and sets every other field to zero. */
-static jxsv_media_parameters given_values(const jxsv_media_parameters *parameters)
-{
-    jxsv_media_parameters given = {0};
-
-    given.present = parameters->present;
-    if (is_present(parameters, JXSV_MEDIA_PACKETMODE))
-    {
-        given.packetmode = parameters->packetmode;
-    }
-    if (is_present(parameters, JXSV_MEDIA_TRANSMODE))
-    {
-        given.transmode = parameters->transmode;
-    }
-    if (is_present(parameters, JXSV_MEDIA_PROFILE))
-    {
-        given.profile = parameters->profile;
-    }
-    if (is_present(parameters, JXSV_MEDIA_LEVEL))
-    {
-        given.level = parameters->level;
-    }
-    if (is_present(parameters, JXSV_MEDIA_SUBLEVEL))
-    {
-        given.sublevel = parameters->sublevel;
-    }
-    if (is_present(parameters, JXSV_MEDIA_DEPTH))
-    {
-        given.depth = parameters->depth;
-    }
-    if (is_present(parameters, JXSV_MEDIA_WIDTH))
-    {
-        given.width = parameters->width;
-    }
-    if (is_present(parameters, JXSV_MEDIA_HEIGHT))
-    {
-        given.height = parameters->height;
-    }
-    if (is_present(parameters, JXSV_MEDIA_EXACTFRAMERATE))
-    {
-        given.frame_rate_numerator = parameters->frame_rate_numerator;
-        given.frame_rate_denominator = parameters->frame_rate_denominator;
-    }
-    if (is_present(parameters, JXSV_MEDIA_SAMPLING))
-    {
-        given.sampling = parameters->sampling;
-    }
-    if (is_present(parameters, JXSV_MEDIA_COLORIMETRY))
-    {
-        given.colorimetry = parameters->colorimetry;
-    }
-    if (is_present(parameters, JXSV_MEDIA_TCS))
-    {
-        given.tcs = parameters->tcs;
-    }
-    if (is_present(parameters, JXSV_MEDIA_RANGE))
-    {
-        given.range = parameters->range;
-    }
-    return given;
-}
-
-/* The given values plus the ones RFC 9134 section 7.1 assumes when a parameter is left out:
- * transmode 1, and RANGE NARROW, or FULL with colorimetry=UNSPECIFIED. */
-static jxsv_media_parameters with_assumed_values(const jxsv_media_parameters *parameters)
-{
-    jxsv_media_parameters assumed = given_values(parameters);
-
-    if (!is_present(parameters, JXSV_MEDIA_TRANSMODE))
-    {
-        assumed.transmode = 1u;
-    }
-    if (!is_present(parameters, JXSV_MEDIA_RANGE))
-    {
-        assumed.range = is_present(parameters, JXSV_MEDIA_COLORIMETRY) &&
-                                parameters->colorimetry == JXSV_MEDIA_COLOR_UNSPECIFIED
-                            ? JXSV_MEDIA_RANGE_FULL
-                            : JXSV_MEDIA_RANGE_NARROW;
-    }
-    return assumed;
-}
-
-static int sampling_matches_metadata(jxsv_media_sampling sampling, uint8_t structure)
+static int sampling_matches_structure(jxsv_media_sampling sampling,
+                                      jxsv_sampling_structure structure)
 {
     switch (sampling)
     {
     case JXSV_MEDIA_SAMPLING_YCBCR_444:
     case JXSV_MEDIA_SAMPLING_CLYCBCR_444:
     case JXSV_MEDIA_SAMPLING_ICTCP_444:
-        return structure == 1u || structure == 5u;
+        return structure == JXSV_SAMPLING_YCBCR_444 || structure == JXSV_SAMPLING_YCBCR_AUX_4444;
     case JXSV_MEDIA_SAMPLING_YCBCR_422:
     case JXSV_MEDIA_SAMPLING_CLYCBCR_422:
     case JXSV_MEDIA_SAMPLING_ICTCP_422:
-        return structure == 0u || structure == 4u;
+        return structure == JXSV_SAMPLING_YCBCR_422 || structure == JXSV_SAMPLING_YCBCR_AUX_4224;
     case JXSV_MEDIA_SAMPLING_YCBCR_420:
     case JXSV_MEDIA_SAMPLING_CLYCBCR_420:
     case JXSV_MEDIA_SAMPLING_ICTCP_420:
-        return structure == 3u;
+        return structure == JXSV_SAMPLING_YCBCR_420;
     case JXSV_MEDIA_SAMPLING_RGB:
     case JXSV_MEDIA_SAMPLING_XYZ:
-        return structure == 2u || structure == 6u;
+        return is_rgb(structure);
     case JXSV_MEDIA_SAMPLING_KEY:
         /* VSF TR-08:2026 Table 1 sends a single key component with code 0, the code of 4:2:2,
          * so the boxes cannot tell KEY from YCbCr-4:2:2. */
-        return structure == 0u;
+        return structure == JXSV_SAMPLING_YCBCR_422;
     default: /* An unspecified sampling agrees with any payload; a value past the enum with none. */
         return sampling == JXSV_MEDIA_SAMPLING_UNSPECIFIED;
     }
 }
-
-/* Rec. ITU-T H.273 (07/2024) code 2 is "Unspecified" in Tables 2, 3, and 4: the payload leaves
- * the value to the application, so it agrees with any declaration. */
-#define JXSV_CICP_UNSPECIFIED 2u
-/* H.273 Table 4 code 0, the identity matrix, which R'G'B' samples carry. */
-#define JXSV_CICP_IDENTITY_MATRIX 0u
 
 static int colorimetry_matches_metadata(jxsv_media_colorimetry colorimetry,
                                         const jxsv_picture_segment_metadata *metadata)
 {
     const uint16_t primaries = metadata->colour_primaries;
     const uint16_t matrix = metadata->matrix_coefficients;
-    /* schar Sampling_Structure 2 and 6 carry R'G'B' samples, which no matrix converts. A payload
+    /* No matrix converts R'G'B' samples. A payload
      * that does not signal its sampling may carry either. */
     const int unknown_sampling = !payload_gives_sample_characteristics(metadata);
-    const int rgb = metadata->sampling_structure == 2u || metadata->sampling_structure == 6u;
+    const int rgb = is_rgb(metadata->sampling_structure);
     uint16_t expected_primaries;
     int matrix_matches;
 
     switch (colorimetry)
     {
-    case JXSV_MEDIA_COLOR_BT601_5:
-        expected_primaries = 5u;
-        matrix_matches = matrix == 5u;
+    case JXSV_MEDIA_COLORIMETRY_BT601_5:
+    case JXSV_MEDIA_COLORIMETRY_BT601:
+        /* H.273 Tables 2 and 4 give BT.601 two codes: 5 for 625 lines and 6 for 525. */
+        expected_primaries = primaries == 5u ? 5u : 6u;
+        matrix_matches = matrix == 5u || matrix == 6u;
         break;
-    case JXSV_MEDIA_COLOR_BT709_2:
-    case JXSV_MEDIA_COLOR_BT709:
+    case JXSV_MEDIA_COLORIMETRY_BT709_2:
+    case JXSV_MEDIA_COLORIMETRY_BT709:
         expected_primaries = 1u;
         matrix_matches = matrix == 1u;
         break;
-    case JXSV_MEDIA_COLOR_SMPTE240M:
+    case JXSV_MEDIA_COLORIMETRY_SMPTE240M:
         expected_primaries = 7u;
         matrix_matches = matrix == 7u;
         break;
-    case JXSV_MEDIA_COLOR_BT601:
-        expected_primaries = 6u;
-        matrix_matches = matrix == 6u;
-        break;
-    case JXSV_MEDIA_COLOR_BT2020:
+    case JXSV_MEDIA_COLORIMETRY_BT2020:
         expected_primaries = 9u;
-        matrix_matches = matrix == 9u || matrix == 10u;
+        matrix_matches = matrix == 9u || matrix == JXSV_CICP_BT2020_CONSTANT;
         break;
-    case JXSV_MEDIA_COLOR_BT2100:
+    case JXSV_MEDIA_COLORIMETRY_BT2100:
         expected_primaries = 9u;
-        matrix_matches = matrix == 9u || matrix == 10u || matrix == 14u;
+        matrix_matches = matrix == 9u || matrix == JXSV_CICP_ICTCP;
         break;
-    case JXSV_MEDIA_COLOR_XYZ:
+    case JXSV_MEDIA_COLORIMETRY_XYZ:
         expected_primaries = 10u;
         matrix_matches = matrix == JXSV_CICP_IDENTITY_MATRIX;
         break;
     default:
         /* No exact H.273 tuple is imposed for ACES/ADX here. A value past the enum agrees with
          * no payload. */
-        return colorimetry == JXSV_MEDIA_COLOR_UNSPECIFIED ||
-               colorimetry == JXSV_MEDIA_COLOR_ST2065_1 || colorimetry == JXSV_MEDIA_COLOR_ST2065_3;
+        return colorimetry == JXSV_MEDIA_COLORIMETRY_UNSPECIFIED ||
+               colorimetry == JXSV_MEDIA_COLORIMETRY_ST2065_1 ||
+               colorimetry == JXSV_MEDIA_COLORIMETRY_ST2065_3;
     }
     if (rgb)
     {
@@ -351,32 +441,6 @@ static int value_equal(const char *left, size_t left_size, const char *right)
     return left_size == strlen(right) && memcmp(left, right, left_size) == 0;
 }
 
-/* The a=fmtp parameters RFC 9134 7.1 defines, each with its presence bit. */
-static const struct
-{
-    const char *name;
-    uint32_t bit;
-} parameter_names[] = {
-    {"rate", JXSV_MEDIA_RATE},
-    {"packetmode", JXSV_MEDIA_PACKETMODE},
-    {"transmode", JXSV_MEDIA_TRANSMODE},
-    {"profile", JXSV_MEDIA_PROFILE},
-    {"level", JXSV_MEDIA_LEVEL},
-    {"sublevel", JXSV_MEDIA_SUBLEVEL},
-    {"depth", JXSV_MEDIA_DEPTH},
-    {"width", JXSV_MEDIA_WIDTH},
-    {"height", JXSV_MEDIA_HEIGHT},
-    {"exactframerate", JXSV_MEDIA_EXACTFRAMERATE},
-    {"interlace", JXSV_MEDIA_INTERLACE},
-    {"segmented", JXSV_MEDIA_SEGMENTED},
-    {"sampling", JXSV_MEDIA_SAMPLING},
-    {"colorimetry", JXSV_MEDIA_COLORIMETRY},
-    {"TCS", JXSV_MEDIA_TCS},
-    {"RANGE", JXSV_MEDIA_RANGE},
-};
-
-#define PARAMETER_COUNT COUNT_OF(parameter_names)
-
 /* Records why a value is refused; the parser adds where. `fault` may be NULL. */
 static jxsv_status refuse(jxsv_media_fault *fault, jxsv_status status,
                           jxsv_media_fault_reason reason, uint32_t parameter)
@@ -389,10 +453,11 @@ static jxsv_status refuse(jxsv_media_fault *fault, jxsv_status status,
     return status;
 }
 
-static jxsv_status parse_unsigned(const char *text, size_t size, uint32_t maximum, uint32_t *value,
-                                  jxsv_media_fault *fault, uint32_t parameter)
+static jxsv_status parse_unsigned(const char *text, size_t size, uint32_t minimum, uint32_t maximum,
+                                  uint32_t *value, jxsv_media_fault *fault, uint32_t parameter)
 {
     uint32_t parsed = 0u;
+    int too_large = 0;
     size_t index;
 
     if (size == 0u)
@@ -402,21 +467,24 @@ static jxsv_status parse_unsigned(const char *text, size_t size, uint32_t maximu
     }
     for (index = 0u; index < size; ++index)
     {
-        const unsigned char byte = (unsigned char)text[index];
         uint32_t digit;
 
-        if (byte < '0' || byte > '9')
+        if (text[index] < '0' || text[index] > '9')
         {
             return refuse(fault, JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_NOT_A_NUMBER,
                           parameter);
         }
-        digit = (uint32_t)(byte - '0');
+        digit = (uint32_t)(text[index] - '0');
         if (digit > maximum || parsed > (maximum - digit) / 10u)
         {
-            return refuse(fault, JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
-                          parameter);
+            too_large = 1; /* Unless a later byte is no digit. */
         }
-        parsed = parsed * 10u + digit;
+        parsed = too_large ? 0u : parsed * 10u + digit;
+    }
+    if (too_large || parsed < minimum)
+    {
+        return refuse(fault, JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
+                      parameter);
     }
     *value = parsed;
     return JXSV_STATUS_OK;
@@ -464,27 +532,19 @@ static jxsv_status parse_rational(const char *text, size_t size, uint32_t *numer
     {
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_NOT_A_NUMBER, bit);
     }
-    status = parse_unsigned(text, slash == SIZE_MAX ? size : slash, UINT32_MAX, &top, fault, bit);
+    status =
+        parse_unsigned(text, slash == SIZE_MAX ? size : slash, 1u, UINT32_MAX, &top, fault, bit);
     if (status != JXSV_STATUS_OK)
     {
         return status;
     }
-    if (top == 0u)
-    {
-        return refuse(fault, JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE, bit);
-    }
     if (slash != SIZE_MAX)
     {
-        status =
-            parse_unsigned(text + slash + 1u, size - slash - 1u, UINT32_MAX, &bottom, fault, bit);
+        status = parse_unsigned(text + slash + 1u, size - slash - 1u, 1u, UINT32_MAX, &bottom,
+                                fault, bit);
         if (status != JXSV_STATUS_OK)
         {
             return status;
-        }
-        if (bottom == 0u)
-        {
-            return refuse(fault, JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
-                          bit);
         }
         if (top % bottom == 0u || gcd_u32(top, bottom) != 1u)
         {
@@ -497,88 +557,19 @@ static jxsv_status parse_rational(const char *text, size_t size, uint32_t *numer
     return JXSV_STATUS_OK;
 }
 
-/* The first parameter given with a value outside its RFC 9134 section 7.1 range, or 0. */
-static uint32_t first_value_out_of_range(const jxsv_media_parameters *parameters)
-{
-    if (is_present(parameters, JXSV_MEDIA_PACKETMODE) && parameters->packetmode > 1u)
-    {
-        return JXSV_MEDIA_PACKETMODE;
-    }
-    if (is_present(parameters, JXSV_MEDIA_TRANSMODE) && parameters->transmode > 1u)
-    {
-        return JXSV_MEDIA_TRANSMODE;
-    }
-    if (is_present(parameters, JXSV_MEDIA_DEPTH) && parameters->depth == 0u)
-    {
-        return JXSV_MEDIA_DEPTH;
-    }
-    if (is_present(parameters, JXSV_MEDIA_WIDTH) &&
-        (parameters->width == 0u || parameters->width > JXSV_MAXIMUM_DIMENSION))
-    {
-        return JXSV_MEDIA_WIDTH;
-    }
-    if (is_present(parameters, JXSV_MEDIA_HEIGHT) &&
-        (parameters->height == 0u || parameters->height > JXSV_MAXIMUM_DIMENSION))
-    {
-        return JXSV_MEDIA_HEIGHT;
-    }
-    if (is_present(parameters, JXSV_MEDIA_EXACTFRAMERATE) &&
-        (parameters->frame_rate_numerator == 0u || parameters->frame_rate_denominator == 0u))
-    {
-        return JXSV_MEDIA_EXACTFRAMERATE;
-    }
-    return 0u;
-}
-
-/* The first parameter given with a code that has no name, or 0. */
-static uint32_t first_unnamed_value(const jxsv_media_parameters *parameters)
-{
-    if (is_present(parameters, JXSV_MEDIA_PROFILE) && profile_name(parameters->profile) == NULL)
-    {
-        return JXSV_MEDIA_PROFILE;
-    }
-    if (is_present(parameters, JXSV_MEDIA_LEVEL) && level_name(parameters->level) == NULL)
-    {
-        return JXSV_MEDIA_LEVEL;
-    }
-    if (is_present(parameters, JXSV_MEDIA_SUBLEVEL) && sublevel_name(parameters->sublevel) == NULL)
-    {
-        return JXSV_MEDIA_SUBLEVEL;
-    }
-    if (is_present(parameters, JXSV_MEDIA_SAMPLING) &&
-        (size_t)parameters->sampling >= COUNT_OF(sampling_names))
-    {
-        return JXSV_MEDIA_SAMPLING;
-    }
-    if (is_present(parameters, JXSV_MEDIA_COLORIMETRY) &&
-        (size_t)parameters->colorimetry >= COUNT_OF(color_names))
-    {
-        return JXSV_MEDIA_COLORIMETRY;
-    }
-    if (is_present(parameters, JXSV_MEDIA_TCS) && (size_t)parameters->tcs >= COUNT_OF(tcs_names))
-    {
-        return JXSV_MEDIA_TCS;
-    }
-    if (is_present(parameters, JXSV_MEDIA_RANGE) &&
-        (size_t)parameters->range >= COUNT_OF(range_names))
-    {
-        return JXSV_MEDIA_RANGE;
-    }
-    return 0u;
-}
-
 /* Checks a parsed or constructed parameter set against RFC 9134 section 7.1. `fault` may be
  * NULL. */
 static jxsv_status check_parameters(const jxsv_media_parameters *parameters,
                                     jxsv_media_fault *fault)
 {
-    jxsv_media_parameters assumed;
-    uint32_t bit;
+    const uint32_t top = parameters->frame_rate_numerator;
+    const uint32_t bottom = parameters->frame_rate_denominator;
+    size_t index;
 
-    if ((parameters->present & ~JXSV_MEDIA_PRESENT_BITS) != 0u)
+    if ((parameters->present & ~PRESENT_BITS) != 0u)
     {
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
-                      parameters->present & ~JXSV_MEDIA_PRESENT_BITS);
+                      parameters->present & ~PRESENT_BITS);
     }
     /* Section 7.1 requires rate too, but section 8.1 carries it in a=rtpmap rather than in
      * a=fmtp, so only packetmode is required in the parameter list. */
@@ -587,10 +578,33 @@ static jxsv_status check_parameters(const jxsv_media_parameters *parameters,
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_MISSING_PACKETMODE,
                       JXSV_MEDIA_PACKETMODE);
     }
-    bit = first_value_out_of_range(parameters);
-    if (bit != 0u)
+    for (index = 0u; index < PARAMETER_COUNT; ++index)
     {
-        return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_OUT_OF_RANGE, bit);
+        const struct parameter *entry = &table[index];
+        const uint32_t value = get_value(parameters, BIT(index));
+
+        if (!is_present(parameters, BIT(index)))
+        {
+            continue;
+        }
+        if ((entry->kind == KIND_NUMBER && (value < entry->minimum || value > entry->maximum)) ||
+            (entry->kind == KIND_RATIO && (top == 0u || bottom == 0u)))
+        {
+            return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
+                          BIT(index));
+        }
+        if (entry->kind == KIND_RATIO && bottom != 1u && gcd_u32(top, bottom) != 1u)
+        {
+            return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_UNREDUCED_RATIO,
+                          BIT(index));
+        }
+        if (entry->kind == KIND_NAME && name_of(entry, value) == NULL)
+        {
+            /* A profile, level, or sublevel code without a name cannot be written; an enumerator
+             * past its table is not a value at all. */
+            return BIT(index) <= JXSV_MEDIA_SUBLEVEL ? JXSV_STATUS_RESERVED_VALUE
+                                                     : JXSV_STATUS_FIELD_OUT_OF_RANGE;
+        }
     }
     if (is_present(parameters, JXSV_MEDIA_SEGMENTED) &&
         !is_present(parameters, JXSV_MEDIA_INTERLACE))
@@ -598,35 +612,14 @@ static jxsv_status check_parameters(const jxsv_media_parameters *parameters,
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION,
                       JXSV_MEDIA_FAULT_SEGMENTED_NEEDS_INTERLACE, JXSV_MEDIA_SEGMENTED);
     }
-    bit = first_unnamed_value(parameters);
-    if (bit != 0u)
-    {
-        /* A profile, level, or sublevel code without a name is reserved in ISO/IEC 21122-2; an
-         * enumerator past its table is not a value at all. */
-        const jxsv_status status =
-            (bit & (JXSV_MEDIA_PROFILE | JXSV_MEDIA_LEVEL | JXSV_MEDIA_SUBLEVEL)) != 0u
-                ? JXSV_STATUS_RESERVED_VALUE
-                : JXSV_STATUS_FIELD_OUT_OF_RANGE;
-        return refuse(fault, status, JXSV_MEDIA_FAULT_UNDEFINED_NAME, bit);
-    }
-    if (is_present(parameters, JXSV_MEDIA_EXACTFRAMERATE) &&
-        parameters->frame_rate_denominator != 1u &&
-        (parameters->frame_rate_numerator % parameters->frame_rate_denominator == 0u ||
-         gcd_u32(parameters->frame_rate_numerator, parameters->frame_rate_denominator) != 1u))
-    {
-        return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_UNREDUCED_RATIO,
-                      JXSV_MEDIA_EXACTFRAMERATE);
-    }
-    assumed = with_assumed_values(parameters);
-    if (assumed.transmode == 0u && assumed.packetmode == 0u)
+    if (transmode_in_effect(parameters) == 0u && parameters->packetmode == 0u)
     {
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION,
                       JXSV_MEDIA_FAULT_OUT_OF_ORDER_NEEDS_SLICE, JXSV_MEDIA_TRANSMODE);
     }
-    /* Only an explicit RANGE is FULLPROTECT, so the fault is that entry's. */
     if (is_present(parameters, JXSV_MEDIA_COLORIMETRY) &&
-        parameters->colorimetry == JXSV_MEDIA_COLOR_BT2100 &&
-        assumed.range == JXSV_MEDIA_RANGE_FULLPROTECT)
+        parameters->colorimetry == JXSV_MEDIA_COLORIMETRY_BT2100 &&
+        range_in_effect(parameters) == JXSV_MEDIA_RANGE_FULLPROTECT)
     {
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION,
                       JXSV_MEDIA_FAULT_RANGE_NOT_WITH_COLORIMETRY, JXSV_MEDIA_RANGE);
@@ -634,230 +627,81 @@ static jxsv_status check_parameters(const jxsv_media_parameters *parameters,
     return JXSV_STATUS_OK;
 }
 
-static jxsv_status parse_named_u16(const char *text, size_t size, const name_u16 *names,
-                                   size_t count, uint16_t *value)
-{
-    size_t index;
-
-    for (index = 0u; index < count; ++index)
-    {
-        if (value_equal(text, size, names[index].name))
-        {
-            *value = names[index].value;
-            return JXSV_STATUS_OK;
-        }
-    }
-    return JXSV_STATUS_RESERVED_VALUE;
-}
-
-static jxsv_status parse_named_u8(const char *text, size_t size, const name_u8 *names, size_t count,
-                                  uint8_t *value)
-{
-    size_t index;
-
-    for (index = 0u; index < count; ++index)
-    {
-        if (value_equal(text, size, names[index].name))
-        {
-            *value = names[index].value;
-            return JXSV_STATUS_OK;
-        }
-    }
-    return JXSV_STATUS_RESERVED_VALUE;
-}
-
-static jxsv_status parse_enum(const char *text, size_t size, const char *const *names, size_t count,
-                              uint32_t *value)
-{
-    size_t index;
-
-    for (index = 0u; index < count; ++index)
-    {
-        if (value_equal(text, size, names[index]))
-        {
-            *value = (uint32_t)index;
-            return JXSV_STATUS_OK;
-        }
-    }
-    return JXSV_STATUS_RESERVED_VALUE;
-}
-
-/* The presence bit of a parameter name; 0 for a name RFC 9134 7.1 does not define. */
-static uint32_t parameter_bit(const char *name, size_t name_size)
-{
-    size_t index;
-
-    for (index = 0u; index < PARAMETER_COUNT; ++index)
-    {
-        if (name_equal(name, name_size, parameter_names[index].name))
-        {
-            return parameter_names[index].bit;
-        }
-    }
-    return 0u;
-}
-
-/* Reads the value of rate, packetmode, transmode, depth, width, or height. rate is only
- * checked: section 8.1 carries it in a=rtpmap, and it has one legal value. */
-static jxsv_status parse_number_value(jxsv_media_parameters *parameters, uint32_t bit,
-                                      const char *value, size_t value_size, jxsv_media_fault *fault)
-{
-    uint32_t maximum = 1u;
-    uint32_t number = 0u;
-    jxsv_status status;
-
-    if (bit == JXSV_MEDIA_RATE)
-    {
-        maximum = UINT32_MAX;
-    }
-    else if (bit == JXSV_MEDIA_DEPTH)
-    {
-        maximum = UINT8_MAX;
-    }
-    else if (bit == JXSV_MEDIA_WIDTH || bit == JXSV_MEDIA_HEIGHT)
-    {
-        maximum = JXSV_MAXIMUM_DIMENSION;
-    }
-    status = parse_unsigned(value, value_size, maximum, &number, fault, bit);
-    if (status != JXSV_STATUS_OK)
-    {
-        return status;
-    }
-    switch (bit)
-    {
-    case JXSV_MEDIA_RATE:
-        if (number != JXSV_RTP_CLOCK_RATE)
-        {
-            return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
-                          bit);
-        }
-        break;
-    case JXSV_MEDIA_PACKETMODE:
-        parameters->packetmode = (uint8_t)number;
-        break;
-    case JXSV_MEDIA_TRANSMODE:
-        parameters->transmode = (uint8_t)number;
-        break;
-    case JXSV_MEDIA_DEPTH:
-        parameters->depth = (uint8_t)number;
-        break;
-    case JXSV_MEDIA_WIDTH:
-        parameters->width = (uint16_t)number;
-        break;
-    default:
-        parameters->height = (uint16_t)number;
-        break;
-    }
-    return JXSV_STATUS_OK;
-}
-
-/* Reads the value of profile, level, sublevel, sampling, colorimetry, TCS, or RANGE. */
-static jxsv_status parse_name_value(jxsv_media_parameters *parameters, uint32_t bit,
-                                    const char *value, size_t value_size, jxsv_media_fault *fault)
-{
-    uint32_t index = 0u;
-    jxsv_status status;
-
-    switch (bit)
-    {
-    case JXSV_MEDIA_PROFILE:
-        status =
-            parse_named_u16(value, value_size, profiles, COUNT_OF(profiles), &parameters->profile);
-        break;
-    case JXSV_MEDIA_LEVEL:
-        status = parse_named_u8(value, value_size, levels, COUNT_OF(levels), &parameters->level);
-        break;
-    case JXSV_MEDIA_SUBLEVEL:
-        status = parse_named_u8(value, value_size, sublevels, COUNT_OF(sublevels),
-                                &parameters->sublevel);
-        break;
-    case JXSV_MEDIA_SAMPLING:
-        status = parse_enum(value, value_size, sampling_names, COUNT_OF(sampling_names), &index);
-        parameters->sampling = (jxsv_media_sampling)index;
-        break;
-    case JXSV_MEDIA_COLORIMETRY:
-        status = parse_enum(value, value_size, color_names, COUNT_OF(color_names), &index);
-        parameters->colorimetry = (jxsv_media_colorimetry)index;
-        break;
-    case JXSV_MEDIA_TCS:
-        status = parse_enum(value, value_size, tcs_names, COUNT_OF(tcs_names), &index);
-        parameters->tcs = (jxsv_media_tcs)index;
-        break;
-    case JXSV_MEDIA_RANGE:
-        status = parse_enum(value, value_size, range_names, COUNT_OF(range_names), &index);
-        parameters->range = (jxsv_media_range)index;
-        break;
-    default: /* parse_value passes only these seven; any other bit names no value. */
-        status = JXSV_STATUS_RESERVED_VALUE;
-        break;
-    }
-    if (status == JXSV_STATUS_OK)
-    {
-        return JXSV_STATUS_OK;
-    }
-    if (value_size == 0u)
-    {
-        return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_MISSING_VALUE, bit);
-    }
-    return refuse(fault, status, JXSV_MEDIA_FAULT_UNDEFINED_NAME, bit);
-}
-
-static jxsv_status parse_value(jxsv_media_parameters *parameters, uint32_t bit, const char *value,
-                               size_t value_size, jxsv_media_fault *fault)
-{
-    switch (bit)
-    {
-    case JXSV_MEDIA_RATE:
-    case JXSV_MEDIA_PACKETMODE:
-    case JXSV_MEDIA_TRANSMODE:
-    case JXSV_MEDIA_DEPTH:
-    case JXSV_MEDIA_WIDTH:
-    case JXSV_MEDIA_HEIGHT:
-        return parse_number_value(parameters, bit, value, value_size, fault);
-    case JXSV_MEDIA_EXACTFRAMERATE:
-        return parse_rational(value, value_size, &parameters->frame_rate_numerator,
-                              &parameters->frame_rate_denominator, fault);
-    default:
-        return parse_name_value(parameters, bit, value, value_size, fault);
-    }
-}
-
-static jxsv_status parse_parameter(jxsv_media_parameters *parameters, uint32_t bit,
+static jxsv_status parse_parameter(jxsv_media_parameters *parameters, size_t index,
                                    const char *value, size_t value_size, int has_value,
                                    jxsv_media_fault *fault)
 {
-    if (bit == 0u)
-    {
-        return JXSV_STATUS_OK; /* RFC 9134 requires unknown parameters to be ignored. */
-    }
+    const struct parameter *entry = &table[index];
+    const uint32_t bit = BIT(index);
+    uint32_t number = 0u;
+    size_t name;
+    jxsv_status status;
+
     /* RFC 6838 4.3: a parameter given twice is an error. */
-    if (is_present(parameters, bit))
+    if (((parameters->present | parameters->unrecognized) & bit) != 0u)
     {
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_REPEATED, bit);
     }
     parameters->present |= bit;
-    if (bit == JXSV_MEDIA_INTERLACE || bit == JXSV_MEDIA_SEGMENTED)
+    if (entry->kind == KIND_FLAG)
     {
         return has_value ? refuse(fault, JXSV_STATUS_INVALID_COMBINATION,
                                   JXSV_MEDIA_FAULT_UNEXPECTED_VALUE, bit)
                          : JXSV_STATUS_OK;
     }
-    if (!has_value)
+    if (value_size == 0u)
     {
         return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_MISSING_VALUE, bit);
     }
-    return parse_value(parameters, bit, value, value_size, fault);
+    if (entry->kind == KIND_RATIO)
+    {
+        return parse_rational(value, value_size, &parameters->frame_rate_numerator,
+                              &parameters->frame_rate_denominator, fault);
+    }
+    if (entry->kind == KIND_NUMBER)
+    {
+        status =
+            parse_unsigned(value, value_size, entry->minimum, entry->maximum, &number, fault, bit);
+        set_value(parameters, bit, number);
+        return status;
+    }
+    for (name = 0u; name < entry->name_count; ++name)
+    {
+        if (value_equal(value, value_size, entry->names[name].name))
+        {
+            set_value(parameters, bit, entry->names[name].value);
+            return JXSV_STATUS_OK;
+        }
+    }
+    /* A name defined after this release. The caller decides whether it can do without (section
+     * 8.2). */
+    parameters->present &= ~bit;
+    parameters->unrecognized |= bit;
+    return JXSV_STATUS_OK;
 }
 
-static size_t bit_index(uint32_t bit)
+/* The table index of a parameter name; PARAMETER_COUNT for a name section 7.1 does not define. */
+static size_t find_parameter(const char *name, size_t name_size)
 {
     size_t index = 0u;
 
-    while (index < 32u && (bit & (UINT32_C(1) << index)) == 0u)
+    while (index < PARAMETER_COUNT && !name_equal(name, name_size, table[index].name))
     {
         ++index;
     }
     return index;
+}
+
+static void trim(const char *input, size_t *start, size_t *end)
+{
+    while (*start < *end && ascii_space((unsigned char)input[*start]))
+    {
+        ++*start;
+    }
+    while (*end > *start && ascii_space((unsigned char)input[*end - 1u]))
+    {
+        --*end;
+    }
 }
 
 jxsv_status jxsv_media_parameters_parse(const char *input, size_t input_size,
@@ -869,6 +713,7 @@ jxsv_status jxsv_media_parameters_parse(const char *input, size_t input_size,
     size_t entry_offset[PARAMETER_COUNT] = {0};
     size_t entry_size[PARAMETER_COUNT] = {0};
     size_t start = 0u;
+    size_t index;
     jxsv_status status = JXSV_STATUS_OK;
 
     if (input == NULL || parameters == NULL)
@@ -879,12 +724,11 @@ jxsv_status jxsv_media_parameters_parse(const char *input, size_t input_size,
     {
         size_t end = start;
         size_t equal = SIZE_MAX;
-        size_t name_start;
+        size_t name_start = start;
         size_t name_end;
         size_t value_start;
         size_t value_end;
         size_t entry_end;
-        uint32_t bit;
 
         while (end < input_size && input[end] != ';')
         {
@@ -894,26 +738,11 @@ jxsv_status jxsv_media_parameters_parse(const char *input, size_t input_size,
             }
             ++end;
         }
-        name_start = start;
         name_end = equal == SIZE_MAX ? end : equal;
-        while (name_start < name_end && ascii_space((unsigned char)input[name_start]))
-        {
-            ++name_start;
-        }
-        while (name_end > name_start && ascii_space((unsigned char)input[name_end - 1u]))
-        {
-            --name_end;
-        }
         value_start = equal == SIZE_MAX ? end : equal + 1u;
         value_end = end;
-        while (value_start < value_end && ascii_space((unsigned char)input[value_start]))
-        {
-            ++value_start;
-        }
-        while (value_end > value_start && ascii_space((unsigned char)input[value_end - 1u]))
-        {
-            --value_end;
-        }
+        trim(input, &name_start, &name_end);
+        trim(input, &value_start, &value_end);
         entry_end =
             equal == SIZE_MAX ? name_end : (value_end > value_start ? value_end : equal + 1u);
         if (name_start == name_end)
@@ -930,19 +759,17 @@ jxsv_status jxsv_media_parameters_parse(const char *input, size_t input_size,
                 refuse(&found, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_UNNAMED_ENTRY, 0u);
             break;
         }
-        bit = parameter_bit(input + name_start, name_end - name_start);
-        status = parse_parameter(&parsed, bit, input + value_start, value_end - value_start,
-                                 equal != SIZE_MAX, &found);
-        if (status != JXSV_STATUS_OK)
+        index = find_parameter(input + name_start, name_end - name_start);
+        if (index < PARAMETER_COUNT) /* Section 7.1 requires unknown parameters to be ignored. */
         {
-            found.offset = name_start;
-            found.size = entry_end - name_start;
-            break;
-        }
-        if (bit != 0u)
-        {
-            entry_offset[bit_index(bit)] = name_start;
-            entry_size[bit_index(bit)] = entry_end - name_start;
+            entry_offset[index] = name_start;
+            entry_size[index] = entry_end - name_start;
+            status = parse_parameter(&parsed, index, input + value_start, value_end - value_start,
+                                     equal != SIZE_MAX, &found);
+            if (status != JXSV_STATUS_OK)
+            {
+                break;
+            }
         }
         start = end + 1u;
     }
@@ -951,11 +778,13 @@ jxsv_status jxsv_media_parameters_parse(const char *input, size_t input_size,
         /* rate is read only to check it is 90000 and given once; it adds nothing to a=rtpmap. */
         parsed.present &= ~(uint32_t)JXSV_MEDIA_RATE;
         status = check_parameters(&parsed, &found);
-        if (status != JXSV_STATUS_OK && found.parameter != 0u &&
-            bit_index(found.parameter) < PARAMETER_COUNT)
+    }
+    for (index = 0u; index < PARAMETER_COUNT; ++index)
+    {
+        if (found.parameter == BIT(index))
         {
-            found.offset = entry_offset[bit_index(found.parameter)];
-            found.size = entry_size[bit_index(found.parameter)];
+            found.offset = entry_offset[index];
+            found.size = entry_size[index];
         }
     }
     if (fault != NULL)
@@ -966,7 +795,9 @@ jxsv_status jxsv_media_parameters_parse(const char *input, size_t input_size,
     {
         return status;
     }
-    *parameters = with_assumed_values(&parsed);
+    parsed.transmode = transmode_in_effect(&parsed);
+    parsed.range = range_in_effect(&parsed);
+    *parameters = parsed;
     return JXSV_STATUS_OK;
 }
 
@@ -980,72 +811,30 @@ jxsv_status jxsv_media_parameter_name(size_t index, const char **name, uint32_t 
     {
         return JXSV_STATUS_DONE;
     }
-    *name = parameter_names[index].name;
-    *parameter = parameter_names[index].bit;
+    *name = table[index].name;
+    *parameter = BIT(index);
     return JXSV_STATUS_OK;
 }
 
 jxsv_status jxsv_media_parameter_value(uint32_t parameter, size_t index, const char **name,
                                        uint32_t *code)
 {
-    const char *const *names = NULL;
-    size_t count = 0u;
+    size_t entry = 0u;
 
-    if (name == NULL || code == NULL)
+    while (entry < PARAMETER_COUNT && BIT(entry) != parameter)
+    {
+        ++entry;
+    }
+    if (name == NULL || code == NULL || entry == PARAMETER_COUNT || table[entry].kind != KIND_NAME)
     {
         return JXSV_STATUS_INVALID_ARGUMENT;
     }
-    switch (parameter)
-    {
-    case JXSV_MEDIA_PROFILE:
-        if (index >= COUNT_OF(profiles))
-        {
-            return JXSV_STATUS_DONE;
-        }
-        *name = profiles[index].name;
-        *code = profiles[index].value;
-        return JXSV_STATUS_OK;
-    case JXSV_MEDIA_LEVEL:
-        if (index >= COUNT_OF(levels))
-        {
-            return JXSV_STATUS_DONE;
-        }
-        *name = levels[index].name;
-        *code = levels[index].value;
-        return JXSV_STATUS_OK;
-    case JXSV_MEDIA_SUBLEVEL:
-        if (index >= COUNT_OF(sublevels))
-        {
-            return JXSV_STATUS_DONE;
-        }
-        *name = sublevels[index].name;
-        *code = sublevels[index].value;
-        return JXSV_STATUS_OK;
-    case JXSV_MEDIA_SAMPLING:
-        names = sampling_names;
-        count = COUNT_OF(sampling_names);
-        break;
-    case JXSV_MEDIA_COLORIMETRY:
-        names = color_names;
-        count = COUNT_OF(color_names);
-        break;
-    case JXSV_MEDIA_TCS:
-        names = tcs_names;
-        count = COUNT_OF(tcs_names);
-        break;
-    case JXSV_MEDIA_RANGE:
-        names = range_names;
-        count = COUNT_OF(range_names);
-        break;
-    default:
-        return JXSV_STATUS_INVALID_ARGUMENT;
-    }
-    if (index >= count)
+    if (index >= table[entry].name_count)
     {
         return JXSV_STATUS_DONE;
     }
-    *name = names[index];
-    *code = (uint32_t)index;
+    *name = table[entry].names[index].name;
+    *code = table[entry].names[index].value;
     return JXSV_STATUS_OK;
 }
 
@@ -1083,92 +872,42 @@ static void write_unsigned(text_writer *writer, uint32_t value)
     write_text(writer, digits + start);
 }
 
-/* Appends `;name=value`, or `;name` for a flag, whose value is NULL. */
-static void write_named_parameter(text_writer *writer, const char *name, const char *value)
-{
-    write_text(writer, ";");
-    write_text(writer, name);
-    if (value != NULL)
-    {
-        write_text(writer, "=");
-        write_text(writer, value);
-    }
-}
-
-static void write_numeric_parameter(text_writer *writer, const char *name, uint32_t value)
-{
-    write_named_parameter(writer, name, "");
-    write_unsigned(writer, value);
-}
-
-/* Writes, or with writer->text NULL counts, the parameter list of a checked parameter set. */
+/* Writes, or with writer->text NULL counts, the parameter list of a checked parameter set. The
+ * required packetmode comes first in the table, after rate, which check_parameters refuses. */
 static void write_parameters(text_writer *writer, const jxsv_media_parameters *parameters)
 {
-    /* packetmode is required, so it opens the list. rate is not written: RFC 9134 section 8.1
-     * carries it in a=rtpmap. */
-    write_text(writer, "packetmode=");
-    write_unsigned(writer, parameters->packetmode);
-    if (is_present(parameters, JXSV_MEDIA_TRANSMODE))
+    size_t index;
+
+    for (index = 0u; index < PARAMETER_COUNT; ++index)
     {
-        write_numeric_parameter(writer, "transmode", parameters->transmode);
-    }
-    if (is_present(parameters, JXSV_MEDIA_PROFILE))
-    {
-        write_named_parameter(writer, "profile", profile_name(parameters->profile));
-    }
-    if (is_present(parameters, JXSV_MEDIA_LEVEL))
-    {
-        write_named_parameter(writer, "level", level_name(parameters->level));
-    }
-    if (is_present(parameters, JXSV_MEDIA_SUBLEVEL))
-    {
-        write_named_parameter(writer, "sublevel", sublevel_name(parameters->sublevel));
-    }
-    if (is_present(parameters, JXSV_MEDIA_DEPTH))
-    {
-        write_numeric_parameter(writer, "depth", parameters->depth);
-    }
-    if (is_present(parameters, JXSV_MEDIA_WIDTH))
-    {
-        write_numeric_parameter(writer, "width", parameters->width);
-    }
-    if (is_present(parameters, JXSV_MEDIA_HEIGHT))
-    {
-        write_numeric_parameter(writer, "height", parameters->height);
-    }
-    if (is_present(parameters, JXSV_MEDIA_EXACTFRAMERATE))
-    {
-        /* RFC 9134 section 7.1 writes an integer rate as one number. */
-        write_numeric_parameter(writer, "exactframerate", parameters->frame_rate_numerator);
-        if (parameters->frame_rate_denominator != 1u)
+        const struct parameter *entry = &table[index];
+        const uint32_t value = get_value(parameters, BIT(index));
+
+        if (!is_present(parameters, BIT(index)))
         {
-            write_text(writer, "/");
-            write_unsigned(writer, parameters->frame_rate_denominator);
+            continue;
         }
-    }
-    if (is_present(parameters, JXSV_MEDIA_INTERLACE))
-    {
-        write_named_parameter(writer, "interlace", NULL);
-    }
-    if (is_present(parameters, JXSV_MEDIA_SEGMENTED))
-    {
-        write_named_parameter(writer, "segmented", NULL);
-    }
-    if (is_present(parameters, JXSV_MEDIA_SAMPLING))
-    {
-        write_named_parameter(writer, "sampling", sampling_names[parameters->sampling]);
-    }
-    if (is_present(parameters, JXSV_MEDIA_COLORIMETRY))
-    {
-        write_named_parameter(writer, "colorimetry", color_names[parameters->colorimetry]);
-    }
-    if (is_present(parameters, JXSV_MEDIA_TCS))
-    {
-        write_named_parameter(writer, "TCS", tcs_names[parameters->tcs]);
-    }
-    if (is_present(parameters, JXSV_MEDIA_RANGE))
-    {
-        write_named_parameter(writer, "RANGE", range_names[parameters->range]);
+        write_text(writer, writer->used == 0u ? "" : ";");
+        write_text(writer, entry->name);
+        write_text(writer, entry->kind == KIND_FLAG ? "" : "=");
+        if (entry->kind == KIND_NUMBER)
+        {
+            write_unsigned(writer, value);
+        }
+        else if (entry->kind == KIND_NAME)
+        {
+            write_text(writer, name_of(entry, value));
+        }
+        else if (entry->kind == KIND_RATIO)
+        {
+            /* RFC 9134 section 7.1 writes an integer rate as one number. */
+            write_unsigned(writer, parameters->frame_rate_numerator);
+            if (parameters->frame_rate_denominator != 1u)
+            {
+                write_text(writer, "/");
+                write_unsigned(writer, parameters->frame_rate_denominator);
+            }
+        }
     }
 }
 
@@ -1182,6 +921,10 @@ jxsv_status jxsv_media_parameters_serialize(const jxsv_media_parameters *paramet
     if (parameters == NULL || output == NULL || written == NULL)
     {
         return JXSV_STATUS_INVALID_ARGUMENT;
+    }
+    if (parameters->unrecognized != 0u)
+    {
+        return JXSV_STATUS_RESERVED_VALUE;
     }
     status = check_parameters(parameters, NULL);
     if (status != JXSV_STATUS_OK)
@@ -1198,38 +941,54 @@ jxsv_status jxsv_media_parameters_serialize(const jxsv_media_parameters *paramet
     return JXSV_STATUS_OK;
 }
 
+/* Gives the parameters with a default the value in effect. */
+static jxsv_media_parameters with_defaults(const jxsv_media_parameters *parameters)
+{
+    jxsv_media_parameters completed = *parameters;
+
+    completed.transmode = transmode_in_effect(parameters);
+    completed.range = range_in_effect(parameters);
+    completed.present |= JXSV_MEDIA_TRANSMODE | JXSV_MEDIA_RANGE;
+    return completed;
+}
+
 int jxsv_media_parameters_equal(const jxsv_media_parameters *left,
                                 const jxsv_media_parameters *right)
 {
-    jxsv_media_parameters given_left;
-    jxsv_media_parameters given_right;
+    jxsv_media_parameters a;
+    jxsv_media_parameters b;
+    size_t index;
 
-    if (left == NULL || right == NULL || left->present != right->present ||
+    if (left == NULL || right == NULL || left->unrecognized != 0u || right->unrecognized != 0u ||
         check_parameters(left, NULL) != JXSV_STATUS_OK ||
         check_parameters(right, NULL) != JXSV_STATUS_OK)
     {
         return 0;
     }
-    given_left = given_values(left);
-    given_right = given_values(right);
-    return given_left.packetmode == given_right.packetmode &&
-           given_left.transmode == given_right.transmode &&
-           given_left.profile == given_right.profile && given_left.level == given_right.level &&
-           given_left.sublevel == given_right.sublevel && given_left.depth == given_right.depth &&
-           given_left.width == given_right.width && given_left.height == given_right.height &&
-           given_left.frame_rate_numerator == given_right.frame_rate_numerator &&
-           given_left.frame_rate_denominator == given_right.frame_rate_denominator &&
-           given_left.sampling == given_right.sampling &&
-           given_left.colorimetry == given_right.colorimetry && given_left.tcs == given_right.tcs &&
-           given_left.range == given_right.range;
+    a = with_defaults(left);
+    b = with_defaults(right);
+    if (a.present != b.present)
+    {
+        return 0;
+    }
+    for (index = 0u; index < PARAMETER_COUNT; ++index)
+    {
+        if (is_present(&a, BIT(index)) && get_value(&a, BIT(index)) != get_value(&b, BIT(index)))
+        {
+            return 0;
+        }
+    }
+    return !is_present(&a, JXSV_MEDIA_EXACTFRAMERATE) ||
+           (a.frame_rate_numerator == b.frame_rate_numerator &&
+            a.frame_rate_denominator == b.frame_rate_denominator);
 }
 
-jxsv_status jxsv_media_parameters_validate(const jxsv_media_parameters *parameters,
-                                           const jxsv_stream_config *config,
-                                           const jxsv_picture_segment_metadata *metadata,
-                                           uint32_t *mismatches)
+jxsv_status jxsv_media_parameters_compare(const jxsv_media_parameters *parameters,
+                                          const jxsv_stream_config *config,
+                                          const jxsv_picture_segment_metadata *metadata,
+                                          uint32_t *mismatches)
 {
-    jxsv_media_parameters assumed;
+    jxsv_media_range range;
     uint32_t mismatch = 0u;
     jxsv_status status;
 
@@ -1242,20 +1001,22 @@ jxsv_status jxsv_media_parameters_validate(const jxsv_media_parameters *paramete
     {
         return status;
     }
-    assumed = with_assumed_values(parameters);
-    if (assumed.packetmode != (uint8_t)config->packetization_mode)
+    range = range_in_effect(parameters);
+    if (parameters->packetmode != (uint8_t)config->packetization_mode)
     {
         mismatch |= JXSV_MEDIA_PACKETMODE;
     }
-    if (assumed.transmode != (uint8_t)config->transmission_mode)
+    if (transmode_in_effect(parameters) != (uint8_t)config->transmission_mode)
     {
         mismatch |= JXSV_MEDIA_TRANSMODE;
     }
-    if (is_present(parameters, JXSV_MEDIA_WIDTH) && assumed.width != config->width)
+    if (is_present(parameters, JXSV_MEDIA_WIDTH) && config->width != 0u &&
+        parameters->width != config->width)
     {
         mismatch |= JXSV_MEDIA_WIDTH;
     }
-    if (is_present(parameters, JXSV_MEDIA_HEIGHT) && assumed.height != config->height)
+    if (is_present(parameters, JXSV_MEDIA_HEIGHT) && config->height != 0u &&
+        parameters->height != config->height)
     {
         mismatch |= JXSV_MEDIA_HEIGHT;
     }
@@ -1270,50 +1031,53 @@ jxsv_status jxsv_media_parameters_validate(const jxsv_media_parameters *paramete
     }
     if (metadata != NULL)
     {
-        if (is_present(parameters, JXSV_MEDIA_PROFILE) && assumed.profile != metadata->ppih)
+        if (is_present(parameters, JXSV_MEDIA_PROFILE) && parameters->profile != metadata->ppih)
         {
             mismatch |= JXSV_MEDIA_PROFILE;
         }
         if (is_present(parameters, JXSV_MEDIA_LEVEL) &&
-            assumed.level != (uint8_t)(metadata->plev >> 8u))
+            parameters->level != (uint8_t)(metadata->plev >> 8u))
         {
             mismatch |= JXSV_MEDIA_LEVEL;
         }
         if (is_present(parameters, JXSV_MEDIA_SUBLEVEL) &&
-            assumed.sublevel != (uint8_t)metadata->plev)
+            parameters->sublevel != (uint8_t)metadata->plev)
         {
             mismatch |= JXSV_MEDIA_SUBLEVEL;
         }
         if (is_present(parameters, JXSV_MEDIA_DEPTH) &&
             payload_gives_sample_characteristics(metadata) &&
-            assumed.depth != metadata->sample_bit_depth)
+            parameters->depth != metadata->sample_bit_depth)
         {
             mismatch |= JXSV_MEDIA_DEPTH;
         }
         if (is_present(parameters, JXSV_MEDIA_SAMPLING) &&
-            payload_gives_sample_characteristics(metadata) &&
-            !sampling_matches_metadata(assumed.sampling, metadata->sampling_structure))
+            (!sampling_matches_matrix(parameters->sampling, metadata->matrix_coefficients) ||
+             (payload_gives_sample_characteristics(metadata) &&
+              !sampling_matches_structure(parameters->sampling, metadata->sampling_structure))))
         {
             mismatch |= JXSV_MEDIA_SAMPLING;
         }
         if (is_present(parameters, JXSV_MEDIA_COLORIMETRY) &&
-            !colorimetry_matches_metadata(assumed.colorimetry, metadata))
+            !colorimetry_matches_metadata(parameters->colorimetry, metadata))
         {
             mismatch |= JXSV_MEDIA_COLORIMETRY;
         }
-        if (is_present(parameters, JXSV_MEDIA_TCS) && !tcs_matches_metadata(assumed.tcs, metadata))
+        if (is_present(parameters, JXSV_MEDIA_TCS) &&
+            !tcs_matches_metadata(parameters->tcs, metadata))
         {
             mismatch |= JXSV_MEDIA_TCS;
         }
         if (is_present(parameters, JXSV_MEDIA_EXACTFRAMERATE) &&
             payload_gives_frame_rate(metadata) &&
-            (uint64_t)assumed.frame_rate_numerator * metadata->frame_rate_denominator !=
-                (uint64_t)metadata->frame_rate_numerator * assumed.frame_rate_denominator)
+            (uint64_t)parameters->frame_rate_numerator * metadata->frame_rate_denominator !=
+                (uint64_t)metadata->frame_rate_numerator * parameters->frame_rate_denominator)
         {
             mismatch |= JXSV_MEDIA_EXACTFRAMERATE;
         }
-        if ((assumed.range == JXSV_MEDIA_RANGE_FULL && metadata->full_range == 0u) ||
-            (assumed.range == JXSV_MEDIA_RANGE_NARROW && metadata->full_range != 0u))
+        if ((parameters->unrecognized & JXSV_MEDIA_RANGE) == 0u &&
+            ((range == JXSV_MEDIA_RANGE_FULL && metadata->full_range == 0u) ||
+             (range == JXSV_MEDIA_RANGE_NARROW && metadata->full_range != 0u)))
         {
             mismatch |= JXSV_MEDIA_RANGE;
         }

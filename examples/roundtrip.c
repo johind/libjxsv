@@ -35,12 +35,9 @@ int main(void)
         .maximum_bitrate_mbps = 250u,
         .frame_rate_numerator = 30000u,
         .frame_rate_denominator = 1001u,
-        .interlace_mode = 0u, /* progressive */
         .sample_bit_depth = 10u,
-        .sampling_structure = 0u, /* 4:2:2 */
+        .sampling_structure = JXSV_SAMPLING_YCBCR_422,
         .timecode_frames = 1u,
-        .ppih = 0x1500u, /* the profile and level the codestream header declares */
-        .plev = 0x1004u,
         .colour_primaries = 1u, /* BT.709 */
         .transfer_characteristics = 1u,
         .matrix_coefficients = 1u,
@@ -57,15 +54,12 @@ int main(void)
         .transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL,   /* T=1 */
         .packetization_mode = JXSV_PACKETIZATION_CODESTREAM, /* K=0 */
         .scan_mode = JXSV_SCAN_PROGRESSIVE,
-        .maximum_payload_size = PAYLOAD_SIZE, /* includes the 4-byte JPEG XS header */
-        .maximum_picture_size = sizeof(segment),
-        .maximum_packets = MAXIMUM_PACKETS,
         .width = 1920u,
         .height = 1080u,
     };
 
-    /* 4. The receiver owns its storage. A sequential stream needs no reassembly buffer, because
-     *    its payloads arrive in order and are returned in place. */
+    /* 4. The receiver owns its storage, which bounds what it accepts. A sequential stream needs no
+     *    reassembly buffer, because its payloads arrive in order and are returned in place. */
     jxsv_fragment fragments[MAXIMUM_PACKETS];
     uint8_t fragment_bytes[sizeof(segment)];
     jxsv_depacketizer depacketizer;
@@ -76,10 +70,14 @@ int main(void)
 
     /* 5. The sender asks for one payload at a time until the frame is done. */
     jxsv_packetizer packetizer;
-    const jxsv_frame frame = {{segment, NULL}, {segment_size, 0u}};
+    const jxsv_packetizer_config sender = {
+        .stream = config,
+        .maximum_payload_size = PAYLOAD_SIZE, /* includes the 4-byte JPEG XS header */
+    };
+    const jxsv_span frame = {segment, segment_size};
 
-    if (jxsv_packetizer_init(&packetizer, &config, NULL, 0u) != JXSV_STATUS_OK ||
-        jxsv_packetizer_begin_frame(&packetizer, &frame) != JXSV_STATUS_OK)
+    if (jxsv_packetizer_init(&packetizer, &sender, NULL, 0u) != JXSV_STATUS_OK ||
+        jxsv_packetizer_begin_frame(&packetizer, &frame, 1u) != JXSV_STATUS_OK)
         return EXIT_FAILURE;
 
     jxsv_depacketizer_result result = {0};
@@ -114,12 +112,16 @@ int main(void)
         status = jxsv_depacketizer_push(&depacketizer, &received, &result);
         if (status != (packet.marker != 0u ? JXSV_STATUS_COMPLETE : JXSV_STATUS_IN_PROGRESS))
             return EXIT_FAILURE;
+        /* After a lost packet, this would say so. */
+        if (result.incident != JXSV_STATUS_OK)
+            return EXIT_FAILURE;
     }
 
     /* 7. The result holds the segment's metadata and the codestream for the decoder. A value
      * that fails in either would be in box_status or codestream_status. */
     if (result.box_status != JXSV_STATUS_OK || result.codestream_status != JXSV_STATUS_OK ||
-        result.metadata.ppih != metadata.ppih || result.codestream.size != sizeof(codestream) ||
+        result.metadata.frame_rate_numerator != metadata.frame_rate_numerator ||
+        result.codestream.size != sizeof(codestream) ||
         memcmp(result.codestream.data, codestream, sizeof(codestream)) != 0)
         return EXIT_FAILURE;
 
