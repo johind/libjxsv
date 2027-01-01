@@ -11,18 +11,9 @@ let package = Package(
         .target(
             name: "Cjxsv",
             path: ".",
-            exclude: [
-                "cmake",
-                "docs",
-                "examples",
-                "fuzz",
-                "tests",
-            ],
             sources: ["src"],
-            publicHeadersPath: "include",
-            cSettings: [
-                .define("JXSV_BUILDING_LIBRARY"),
-            ]
+            publicHeadersPath: "include"
         ),
+        .testTarget(name: "CjxsvTests", dependencies: ["Cjxsv"], path: "tests/swift"),
     ]
 )
