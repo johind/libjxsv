@@ -10,9 +10,13 @@ Each stream needs its own buffers:
 | For | Allocate |
 | --- | --- |
 | `jxsv_picture_segment_build` | The size `jxsv_picture_segment_size` returns |
-| `jxsv_packetizer_init` | Slice mode only: `maximum_slices` of `jxsv_slice` |
-| `jxsv_depacketizer_init` | `maximum_packets` of `jxsv_fragment`, `maximum_picture_size` bytes |
-| Out-of-order transmission | Another `maximum_picture_size` bytes for the depacketizer |
+| `jxsv_packetizer_init` | Slice mode only: a `jxsv_span` for each slice of a frame |
+| `jxsv_depacketizer_init` | A `jxsv_fragment` for each packet, and the bytes of the picture segment |
+| Out-of-order transmission | As many bytes again for the depacketizer |
+
+The depacketizer holds one progressive frame or one field at a time, and its storage is the limit
+for both. `jxsv_picture_segment_build` also works in place, with the codestream already at the end
+of the output.
 
 Use each packetizer and depacketizer from one thread at a time.
 
@@ -20,44 +24,62 @@ Use each packetizer and depacketizer from one thread at a time.
 
 The box metadata has a few rules:
 
-- `ppih` and `plev` must match the codestream header.
-  [`rtp_sender.c`](../examples/rtp_sender.c) shows how to read them.
+- The bit depth and sampling structure must match the codestream.
 - The frame rate counts frames, not fields. It is a whole number, or one divided by 1.001.
 - The colour fields hold ITU-T H.273 codes.
 
-`jxsv_packetizer_begin_frame` refuses a frame that does not fit the limits, width, height, and scan
-mode in your config. It then sends nothing, so you can continue with the next frame.
+`jxsv_codestream_header_parse` reads what the codestream says about itself: its size, components,
+bit depth, subsampling, slice count, profile, and level.
 
-To abandon a frame, call `jxsv_packetizer_next` until it returns `JXSV_STATUS_DONE`, without sending
-the packets.
+`jxsv_packetizer_begin_frame` refuses a frame that differs from your config in width, height, or
+scan mode, or that exceeds the [limits](capabilities.md#limits). It then sends nothing, so you can
+continue with the next frame. `jxsv_packetizer_cancel_frame` abandons a frame that has begun.
 
 ## RTP headers
 
 - Number the packets in the order you send them, in every mode.
 - Give all packets of a frame or field the same 90 kHz timestamp, and each frame a later one.
-- When receiving, use one depacketizer per SSRC, and pass the marker as 0 or 1.
+- When receiving, use one depacketizer per SSRC, and pass the marker as 0 or 1. Call
+  `jxsv_depacketizer_reset` when the sender starts a new SSRC.
 
 ## Loss and errors
 
-`jxsv_depacketizer_push` recovers by itself. Push each packet once, whatever it returns, because a
-packet that reveals a loss can already belong to the next frame:
+`jxsv_depacketizer_push` recovers by itself. Push each packet once, whatever it returns. Two values
+answer two questions.
+
+The return value says what became of this packet:
 
 | Status | Meaning |
 | --- | --- |
-| `JXSV_STATUS_IN_PROGRESS` | The frame needs more packets |
+| `JXSV_STATUS_IN_PROGRESS` | The frame or field needs more packets |
 | `JXSV_STATUS_COMPLETE` | A frame or field is ready in `result` |
-| `JXSV_STATUS_DUPLICATE_PACKET` | An exact copy, ignored |
-| `JXSV_STATUS_IGNORED_PACKET` | A late packet, or part of a frame whose start is missing |
-| `JXSV_STATUS_PACKET_LOSS` | Packets are missing, and the frame in progress was dropped |
-| `JXSV_STATUS_DISCONTINUITY` | The packet does not continue the stream |
-| `JXSV_STATUS_LIMIT_EXCEEDED` | The packet or frame exceeds a limit of your config or of [libjxsv](capabilities.md#limits) |
+| `JXSV_STATUS_DUPLICATE_PACKET` | A copy of a packet already held |
+| `JXSV_STATUS_IGNORED_PACKET` | A late or empty packet, or part of a frame that was dropped |
+| `JXSV_STATUS_METADATA_MISMATCH` | The packet has another mode than your config |
+| `JXSV_STATUS_LIMIT_EXCEEDED` | The frame exceeds your storage or the [limits](capabilities.md#limits) of libjxsv |
 | Any other | The packet, frame, or call is invalid |
 
-If every packet returns `JXSV_STATUS_DISCONTINUITY`, the sender's mode differs from your config.
+The last three drop the frame in progress, except for `JXSV_STATUS_INVALID_ARGUMENT`, which changes
+nothing.
+
+`result.incident` says what the packet revealed about the ones before it. It is set by every push
+except one that returns `JXSV_STATUS_INVALID_ARGUMENT`, also by one that completes a frame:
+
+| Incident | Meaning |
+| --- | --- |
+| `JXSV_STATUS_OK` | Nothing |
+| `JXSV_STATUS_PACKET_LOSS` | Sequence numbers are missing |
+| `JXSV_STATUS_DISCONTINUITY` | A frame ended early or is missing without a gap, or the sequence jumped back |
+
+An incident drops the frame that was in progress. Count incidents and failed pushes to count losses.
 
 A complete frame can still hold invalid values, which some decoders tolerate. Check `box_status` and
 `codestream_status` in the result, and `metadata_mismatches` for a width, height, or scan mode that
 differs from your config. A frame rate or bit depth of 0 is unknown.
+
+Packets up to 3000 sequence numbers late are ignored, so you can push both paths of an SMPTE ST
+2022-7 pair without removing copies. The depacketizer does not use them to repair a loss: that needs
+a reordering buffer in front of it.
 
 ## Slice mode
 
@@ -65,35 +87,37 @@ Slice mode sends the boxes and codestream header first, then starts a new packet
 receiver can then decode slices as they arrive, but the libjxsv depacketizer still returns whole
 frames or fields.
 
-Both sides set the mode and the slices per frame, and the packetizer needs storage for them:
+Both sides set the mode, and the packetizer needs storage for the slices of a whole frame:
 
 ```c
-config.packetization_mode = JXSV_PACKETIZATION_SLICE;
-config.maximum_slices = 68; /* 1080 lines in slices of 16 */
+sender.stream.packetization_mode = JXSV_PACKETIZATION_SLICE;
 
-static jxsv_slice slices[68];
-jxsv_packetizer_init(&packetizer, &config, slices, 68);
+static jxsv_span slices[68]; /* 1080 lines in slices of 16 */
+status = jxsv_packetizer_init(&packetizer, &sender, slices, 68);
 ```
 
+`slice_count` from `jxsv_codestream_header_parse` is the number for one codestream.
+
 Slice mode also allows `JXSV_TRANSMISSION_ARBITRARY`. The packetizer still returns packets in order,
-and you may shuffle those of a progressive frame or of one field. The one with the marker goes last.
+and you may shuffle those of a progressive frame or of one field. Number them in the order you send
+them. The depacketizer takes the marker packet at any place.
 
 ## Interlaced and PsF video
 
 Set `scan_mode`, and keep `height` at the full frame height. Encode each field as its own
-half-height codestream, and build both picture segments with the same metadata and
-`interlace_mode = 1`. Pass them in display order:
+half-height codestream, and build both picture segments with the same metadata and `interlaced = 1`.
+Pass them in display order:
 
 ```c
-const jxsv_frame frame = {{first_field, second_field}, {first_size, second_size}};
+const jxsv_span fields[2] = {{first_field, first_size}, {second_field, second_size}};
+status = jxsv_packetizer_begin_frame(&packetizer, fields, 2);
 ```
-
-`maximum_picture_size` now limits one field, but `maximum_packets` and `maximum_slices` count both.
 
 `out.field_index` says which field a packet belongs to. The timestamps of interlaced fields are half
 a frame apart, and PsF segments share one (SMPTE ST 2110-10:2022 §7.6.1).
 
-The depacketizer returns each field separately, with `result.frame_complete` set on the second.
+The depacketizer returns each field separately, with `result.frame_complete` set on the second. It
+also returns a second field whose first was lost, with `frame_complete` 0.
 
 ## SDP
 
@@ -125,15 +149,14 @@ After parsing, fill in the receiver's config:
 | `width`, `height` | `width`, `height`, if `present` has their bits |
 | `scan_mode` | Interlaced with `JXSV_MEDIA_INTERLACE`, PsF with `JXSV_MEDIA_SEGMENTED` too |
 
-If the line gives no size, use any even one except 0. `result.width` and `result.height` hold the
-real one.
+If the line gives no size, leave both at 0. `result.codestream_header` holds the real one, with the
+height of one field.
+
+`unrecognized` has the bit of each parameter whose value libjxsv does not know, such as a profile
+from a later edition. An answerer must reject an offer with a value it does not support (RFC 9134
+§8.2).
 
 `profile` is the same code as `ppih`, `level` the high byte of `plev`, and `sublevel` its low byte.
 
-`jxsv_media_parameters_validate` cannot tell `KEY` from `YCbCr-4:2:2`: the boxes are the same.
-
-## Checking a codestream
-
-Sending and receiving check only the structure of a codestream. To check its profile, level, and
-sublevel too, call `jxsv_picture_segment_check`. [Capabilities](capabilities.md#codestream-check)
-lists the editions it follows.
+`jxsv_media_parameters_compare` cannot tell `KEY` from `YCbCr-4:2:2`: the boxes are the same. A
+`component_count` of 1 in the codestream header does.

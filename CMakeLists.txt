@@ -19,7 +19,7 @@ include(GNUInstallDirs)
 
 option(JXSV_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(JXSV_BUILD_FUZZERS "Build the libFuzzer targets, which need clang" OFF)
-option(JXSV_BUILD_EXAMPLES "Build framework-neutral public API examples" ${PROJECT_IS_TOP_LEVEL})
+option(JXSV_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(JXSV_BUILD_TESTS "Build libjxsv tests" ${PROJECT_IS_TOP_LEVEL})
 option(JXSV_BUILD_RTP_INTEGRATION "Build the librtp integration test and sender" OFF)
 
@@ -28,29 +28,25 @@ set(JXSV_RTP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../librtp" CACHE PATH
 set(JXSV_RTP_PICTURE_SEGMENT
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/svt/main422-320x180-picture-segment.bin")
 
-set(CMAKE_C_EXTENSIONS OFF)
+# Not passed on to consumers: the public header only needs C99.
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_C_EXTENSIONS OFF)
 
 set(JXSV_SOURCES src/payload_header.c src/picture_segment.c src/stream.c src/packetizer.c
                  src/depacketizer.c src/media_parameters.c)
-set(JXSV_PUBLIC_HEADERS include/jxsv/jxsv.h)
 
 add_library(jxsv ${JXSV_SOURCES})
 add_library(jxsv::jxsv ALIAS jxsv)
 target_include_directories(
     jxsv PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
                 $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_compile_definitions(jxsv PRIVATE JXSV_BUILDING_LIBRARY)
 if(BUILD_SHARED_LIBS)
-    target_compile_definitions(jxsv PUBLIC JXSV_SHARED)
+    target_compile_definitions(jxsv PUBLIC JXSV_SHARED PRIVATE JXSV_BUILDING_LIBRARY)
 endif()
 set_target_properties(
     jxsv
     PROPERTIES C_VISIBILITY_PRESET hidden
-               VISIBILITY_INLINES_HIDDEN YES
                VERSION ${PROJECT_VERSION}
                # Any 0.x release may break the ABI, so before 1.0 the minor version is part of it.
                SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
@@ -59,11 +55,13 @@ set_target_properties(
 # consumer that adds libjxsv as a subdirectory.
 function(jxsv_project_options target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /W4 $<$<BOOL:${PROJECT_IS_TOP_LEVEL}>:/WX>
-                                                 $<$<COMPILE_LANGUAGE:CXX>:/permissive->)
+        # C4204 and C4221 report initializers that C99 allows, and C4996 standard functions such as
+        # fopen.
+        target_compile_options(${target} PRIVATE /W4 /wd4204 /wd4221 /wd4996
+                               $<$<BOOL:${PROJECT_IS_TOP_LEVEL}>:/WX>)
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion
-                               -Wsign-conversion -Wshadow
+                               -Wsign-conversion -Wshadow -Wundef
                                $<$<BOOL:${PROJECT_IS_TOP_LEVEL}>:-Werror>)
     endif()
 
@@ -81,79 +79,56 @@ if(JXSV_BUILD_TESTS)
     enable_testing()
     enable_language(CXX)
 
-    add_executable(jxsv_payload_header_test tests/test_payload_header.c)
-    target_compile_definitions(
-        jxsv_payload_header_test
-        PRIVATE JXSV_PAYLOAD_HEADER_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/rfc9134-payload-header.csv")
-    target_link_libraries(jxsv_payload_header_test PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_payload_header_test)
-    add_test(NAME payload-header COMMAND jxsv_payload_header_test)
+    set(JXSV_VECTORS ${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors)
+    function(jxsv_add_test name)
+        string(REPLACE "-" "_" source ${name})
+        add_executable(jxsv_${source}_test tests/test_${source}.c)
+        target_compile_definitions(jxsv_${source}_test PRIVATE ${ARGN})
+        target_link_libraries(jxsv_${source}_test PRIVATE jxsv::jxsv)
+        jxsv_project_options(jxsv_${source}_test)
+        add_test(NAME ${name} COMMAND jxsv_${source}_test)
+    endfunction()
+    jxsv_add_test(payload-header
+                  JXSV_PAYLOAD_HEADER_VECTORS="${JXSV_VECTORS}/rfc9134-payload-header.csv")
+    jxsv_add_test(picture-segment
+                  JXSV_PICTURE_SEGMENT_VECTORS="${JXSV_VECTORS}/iso21122-3-picture-segment.csv"
+                  JXSV_ENCODER_CODESTREAMS="${JXSV_VECTORS}/svt")
+    jxsv_add_test(packetizer)
+    jxsv_add_test(depacketizer)
+    jxsv_add_test(media-parameters)
+    jxsv_add_test(rfc9134-wire-vectors JXSV_RTP_PICTURE_SEGMENT="${JXSV_RTP_PICTURE_SEGMENT}")
 
-    add_executable(jxsv_packetizer_test tests/test_packetizer.c)
-    target_link_libraries(jxsv_packetizer_test PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_packetizer_test)
-    add_test(NAME packetizer COMMAND jxsv_packetizer_test)
-
-    add_executable(jxsv_picture_segment_test tests/test_picture_segment.c)
-    target_compile_definitions(
-        jxsv_picture_segment_test
-        PRIVATE JXSV_PICTURE_SEGMENT_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/iso21122-3-picture-segment.csv"
-                JXSV_ENCODER_CODESTREAMS="${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/svt")
-    target_link_libraries(jxsv_picture_segment_test PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_picture_segment_test)
-    add_test(NAME picture-segment COMMAND jxsv_picture_segment_test)
-
-    add_executable(jxsv_depacketizer_test tests/test_depacketizer.c)
-    target_link_libraries(jxsv_depacketizer_test PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_depacketizer_test)
-    add_test(NAME depacketizer COMMAND jxsv_depacketizer_test)
-
-    add_executable(jxsv_media_parameters_test tests/test_media_parameters.c)
-    target_link_libraries(jxsv_media_parameters_test PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_media_parameters_test)
-    add_test(NAME media-parameters COMMAND jxsv_media_parameters_test)
-
-    add_executable(jxsv_rfc9134_wire_vectors_test tests/test_rfc9134_wire_vectors.c)
-    target_compile_definitions(jxsv_rfc9134_wire_vectors_test
-                               PRIVATE JXSV_RTP_PICTURE_SEGMENT="${JXSV_RTP_PICTURE_SEGMENT}")
-    target_link_libraries(jxsv_rfc9134_wire_vectors_test PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_rfc9134_wire_vectors_test)
-    add_test(NAME rfc9134-wire-vectors COMMAND jxsv_rfc9134_wire_vectors_test)
-
-    add_executable(jxsv_c_header_check tests/compile_c.c)
-    target_link_libraries(jxsv_c_header_check PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_c_header_check)
-    add_test(NAME public-header-c17 COMMAND jxsv_c_header_check)
-
-    add_executable(jxsv_cpp_header_check tests/compile_cpp.cpp)
-    target_compile_features(jxsv_cpp_header_check PRIVATE cxx_std_11)
-    target_link_libraries(jxsv_cpp_header_check PRIVATE jxsv::jxsv)
-    jxsv_project_options(jxsv_cpp_header_check)
-    add_test(NAME public-header-cpp COMMAND jxsv_cpp_header_check)
+    add_executable(jxsv_compile_cpp tests/compile_cpp.cpp)
+    target_link_libraries(jxsv_compile_cpp PRIVATE jxsv::jxsv)
+    jxsv_project_options(jxsv_compile_cpp)
+    set_target_properties(jxsv_compile_cpp PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON
+                                                      CXX_EXTENSIONS OFF)
+    add_test(NAME public-header-cpp COMMAND jxsv_compile_cpp)
 
     if(NOT JXSV_ENABLE_SANITIZERS)
         add_test(
             NAME downstream-packages
-            COMMAND
-                ${CMAKE_COMMAND} -DJXSV_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-                -DJXSV_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
-                -DJXSV_C_COMPILER=${CMAKE_C_COMPILER}
-                -DJXSV_C_COMPILER_ID=${CMAKE_C_COMPILER_ID}
-                -DJXSV_INSTALL_LIBDIR=${CMAKE_INSTALL_LIBDIR}
-                -DJXSV_INSTALL_BINDIR=${CMAKE_INSTALL_BINDIR}
-                -DJXSV_EXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
-                -DJXSV_RUNTIME_DIR=$<TARGET_FILE_DIR:jxsv>
-                -DJXSV_CONFIG=$<CONFIG>
+            COMMAND ${CMAKE_COMMAND}
+                -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                -DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                -DINSTALL_BINDIR=${CMAKE_INSTALL_BINDIR}
+                -DINSTALL_LIBDIR=${CMAKE_INSTALL_LIBDIR}
+                -DC_COMPILER=${CMAKE_C_COMPILER}
+                -DCONFIG=$<CONFIG>
+                -DVERSION=${PROJECT_VERSION}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_downstream.cmake)
     endif()
 
+    # Every seed and past finding, without libFuzzer.
     add_executable(jxsv_fuzz_regressions_test tests/test_fuzz_regressions.c fuzz/fuzz_common.c)
-    target_compile_definitions(
-        jxsv_fuzz_regressions_test
-        PRIVATE JXSV_FUZZ_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus")
     target_link_libraries(jxsv_fuzz_regressions_test PRIVATE jxsv::jxsv)
     jxsv_project_options(jxsv_fuzz_regressions_test)
-    add_test(NAME fuzz-regressions COMMAND jxsv_fuzz_regressions_test)
+    foreach(target payload-header picture-segment packetizer depacketizer media-parameters)
+        file(GLOB inputs CONFIGURE_DEPENDS
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/${target}/*)
+        add_test(NAME fuzz-regressions-${target}
+                 COMMAND jxsv_fuzz_regressions_test ${target} ${inputs})
+    endforeach()
 
     add_test(
         NAME requirements-ledgers
@@ -163,7 +138,6 @@ if(JXSV_BUILD_TESTS)
     if(JXSV_BUILD_EXAMPLES)
         add_test(NAME roundtrip-example COMMAND jxsv_roundtrip_example)
     endif()
-
 endif()
 
 if(JXSV_BUILD_EXAMPLES)
@@ -177,12 +151,8 @@ if(JXSV_BUILD_RTP_INTEGRATION)
         message(FATAL_ERROR "JXSV_RTP_SOURCE_DIR does not contain CMakeLists.txt")
     endif()
 
-    set(_jxsv_saved_build_testing "${BUILD_TESTING}")
-    set(BUILD_TESTING OFF)
     add_subdirectory("${JXSV_RTP_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/librtp"
                      EXCLUDE_FROM_ALL)
-    set(BUILD_TESTING "${_jxsv_saved_build_testing}")
-    unset(_jxsv_saved_build_testing)
 
     add_executable(jxsv_rtp_integration tests/test_rtp_integration.c)
     target_link_libraries(jxsv_rtp_integration PRIVATE jxsv::jxsv rtp::rtp)
@@ -197,8 +167,7 @@ if(JXSV_BUILD_RTP_INTEGRATION)
         jxsv_project_options(jxsv_rtp_sender)
         if(JXSV_BUILD_TESTS)
             add_test(NAME rtp-sender-one-frame
-                     COMMAND jxsv_rtp_sender "${JXSV_RTP_PICTURE_SEGMENT}" --frames 1
-                             --ssrc 1)
+                     COMMAND jxsv_rtp_sender "${JXSV_RTP_PICTURE_SEGMENT}" 127.0.0.1 5004 1)
         endif()
     endif()
 endif()
@@ -271,34 +240,22 @@ if(PROJECT_IS_TOP_LEVEL)
     endif()
 endif()
 
-configure_package_config_file(
-    cmake/jxsvConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/jxsvConfig.cmake
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/jxsv)
+install(TARGETS jxsv EXPORT jxsvTargets)
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT jxsvTargets
+    FILE jxsvConfig.cmake
+    NAMESPACE jxsv::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/jxsv)
+
 write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/jxsvConfigVersion.cmake
-    VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMinorVersion)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/jxsvConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/jxsv)
+
 set(JXSV_PKG_CONFIG_CFLAGS "")
-if(BUILD_SHARED_LIBS AND WIN32)
+if(BUILD_SHARED_LIBS)
     set(JXSV_PKG_CONFIG_CFLAGS "-DJXSV_SHARED")
 endif()
-configure_file(cmake/jxsv.pc.in ${CMAKE_CURRENT_BINARY_DIR}/jxsv-install.pc @ONLY)
-configure_file(cmake/jxsv-uninstalled.pc.in ${CMAKE_CURRENT_BINARY_DIR}/jxsv.pc @ONLY)
-
-install(TARGETS jxsv EXPORT jxsvTargets)
-export(
-    EXPORT jxsvTargets
-    FILE ${CMAKE_CURRENT_BINARY_DIR}/jxsvTargets.cmake
-    NAMESPACE jxsv::)
-install(FILES ${JXSV_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/jxsv)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/jxsvConfig.cmake
-              ${CMAKE_CURRENT_BINARY_DIR}/jxsvConfigVersion.cmake
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/jxsv)
-install(
-    EXPORT jxsvTargets
-    FILE jxsvTargets.cmake
-    NAMESPACE jxsv::
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/jxsv)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/jxsv-install.pc
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
-        RENAME jxsv.pc)
+configure_file(cmake/jxsv.pc.in ${CMAKE_CURRENT_BINARY_DIR}/jxsv.pc @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/jxsv.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)

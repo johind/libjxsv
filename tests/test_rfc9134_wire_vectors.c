@@ -33,23 +33,22 @@ static const uint8_t ARBITRARY_SLICE_HEADERS[11][JXSV_PAYLOAD_HEADER_SIZE] = {
 static int test_codestream_packet_headers(void)
 {
     uint8_t segment[TEST_SEGMENT_CAPACITY];
-    jxsv_stream_config config = test_config(JXSV_TRANSMISSION_SEQUENTIAL,
-                                            JXSV_PACKETIZATION_CODESTREAM, JXSV_SCAN_PROGRESSIVE);
+    jxsv_packetizer_config config = test_packetizer_config(
+        JXSV_TRANSMISSION_SEQUENTIAL, JXSV_PACKETIZATION_CODESTREAM, JXSV_SCAN_PROGRESSIVE);
     jxsv_packetizer packetizer;
-    jxsv_frame frame = {0};
+    jxsv_span frame[2] = {{NULL, 0u}, {NULL, 0u}};
     size_t segment_size;
     size_t index;
 
     config.maximum_payload_size = 24u;
-    config.maximum_packets = 8u;
-    config.height = 2u;
+    config.stream.height = 2u;
     config.initial_frame_counter = 5u;
-    segment_size = test_build_segment(segment, 0u, config.height, 0x10u);
+    segment_size = test_build_segment(segment, 0u, config.stream.height, 0x10u);
     CHECK(segment_size == 144u);
-    frame.picture_segment[0] = segment;
-    frame.picture_segment_size[0] = segment_size;
+    frame[0].data = segment;
+    frame[0].size = segment_size;
     CHECK(jxsv_packetizer_init(&packetizer, &config, NULL, 0u) == JXSV_STATUS_OK);
-    CHECK(jxsv_packetizer_begin_frame(&packetizer, &frame) == JXSV_STATUS_OK);
+    CHECK(jxsv_packetizer_begin_frame(&packetizer, frame, 1u) == JXSV_STATUS_OK);
 
     for (index = 0u; index < sizeof(CODESTREAM_HEADERS) / sizeof(CODESTREAM_HEADERS[0]); ++index)
     {
@@ -75,24 +74,23 @@ static int test_slice_packet_headers(jxsv_transmission_mode transmission,
     static const size_t expected_data_sizes[] = {20u, 20u, 20u, 20u, 20u, 20u,
                                                  12u, 20u, 4u,  20u, 6u};
     uint8_t segment[TEST_SEGMENT_CAPACITY];
-    jxsv_slice slices[4];
-    jxsv_stream_config config =
-        test_config(transmission, JXSV_PACKETIZATION_SLICE, JXSV_SCAN_PROGRESSIVE);
+    jxsv_span slices[4];
+    jxsv_packetizer_config config =
+        test_packetizer_config(transmission, JXSV_PACKETIZATION_SLICE, JXSV_SCAN_PROGRESSIVE);
     jxsv_packetizer packetizer;
-    jxsv_frame frame = {0};
+    jxsv_span frame[2] = {{NULL, 0u}, {NULL, 0u}};
     size_t segment_size;
     size_t index;
 
     config.maximum_payload_size = 24u;
-    config.maximum_packets = 11u;
-    config.height = 8u;
+    config.stream.height = 8u;
     config.initial_frame_counter = initial_frame_counter;
     segment_size = test_build_two_slice_segment(segment);
     CHECK(segment_size == 182u);
-    frame.picture_segment[0] = segment;
-    frame.picture_segment_size[0] = segment_size;
+    frame[0].data = segment;
+    frame[0].size = segment_size;
     CHECK(jxsv_packetizer_init(&packetizer, &config, slices, 4u) == JXSV_STATUS_OK);
-    CHECK(jxsv_packetizer_begin_frame(&packetizer, &frame) == JXSV_STATUS_OK);
+    CHECK(jxsv_packetizer_begin_frame(&packetizer, frame, 1u) == JXSV_STATUS_OK);
 
     for (index = 0u; index < sizeof(expected_data_sizes) / sizeof(expected_data_sizes[0]); ++index)
     {
@@ -146,16 +144,14 @@ static int read_long_segment(uint8_t segment[LONG_SEGMENT_SIZE])
     return 0;
 }
 
-static jxsv_stream_config long_config(void)
+static jxsv_packetizer_config long_config(void)
 {
-    jxsv_stream_config config = test_config(JXSV_TRANSMISSION_SEQUENTIAL,
-                                            JXSV_PACKETIZATION_CODESTREAM, JXSV_SCAN_PROGRESSIVE);
+    jxsv_packetizer_config config = test_packetizer_config(
+        JXSV_TRANSMISSION_SEQUENTIAL, JXSV_PACKETIZATION_CODESTREAM, JXSV_SCAN_PROGRESSIVE);
 
     config.maximum_payload_size = JXSV_PAYLOAD_HEADER_SIZE + LONG_PACKET_DATA;
-    config.maximum_picture_size = LONG_SEGMENT_SIZE;
-    config.maximum_packets = LONG_PACKET_COUNT;
-    config.width = 320u;
-    config.height = 180u;
+    config.stream.width = 320u;
+    config.stream.height = 180u;
     config.initial_frame_counter = 5u;
     return config;
 }
@@ -168,16 +164,16 @@ static int test_codestream_sep_extension(void)
     static const uint8_t packet_2048[JXSV_PAYLOAD_HEADER_SIZE] = {0x81u, 0x40u, 0x08u, 0x00u};
     static const uint8_t last_packet[JXSV_PAYLOAD_HEADER_SIZE] = {0xa1u, 0x40u, 0x0eu, 0x1eu};
     static uint8_t segment[LONG_SEGMENT_SIZE];
-    const jxsv_stream_config config = long_config();
+    const jxsv_packetizer_config config = long_config();
     jxsv_packetizer packetizer;
-    jxsv_frame frame = {0};
+    jxsv_span frame[2] = {{NULL, 0u}, {NULL, 0u}};
     size_t index;
 
     CHECK(read_long_segment(segment) == 0);
-    frame.picture_segment[0] = segment;
-    frame.picture_segment_size[0] = LONG_SEGMENT_SIZE;
+    frame[0].data = segment;
+    frame[0].size = LONG_SEGMENT_SIZE;
     CHECK(jxsv_packetizer_init(&packetizer, &config, NULL, 0u) == JXSV_STATUS_OK);
-    CHECK(jxsv_packetizer_begin_frame(&packetizer, &frame) == JXSV_STATUS_OK);
+    CHECK(jxsv_packetizer_begin_frame(&packetizer, frame, 1u) == JXSV_STATUS_OK);
     for (index = 0u; index < LONG_PACKET_COUNT; ++index)
     {
         jxsv_packetizer_packet packet;
@@ -207,13 +203,13 @@ static int test_codestream_sep_reassembly(void)
     static uint8_t segment[LONG_SEGMENT_SIZE];
     static uint8_t fragment_bytes[LONG_SEGMENT_SIZE];
     static jxsv_fragment fragments[LONG_PACKET_COUNT];
-    const jxsv_stream_config config = long_config();
+    const jxsv_packetizer_config config = long_config();
     jxsv_depacketizer depacketizer;
     jxsv_depacketizer_result result = {0};
     size_t index;
 
     CHECK(read_long_segment(segment) == 0);
-    CHECK(jxsv_depacketizer_init(&depacketizer, &config, fragments, LONG_PACKET_COUNT,
+    CHECK(jxsv_depacketizer_init(&depacketizer, &config.stream, fragments, LONG_PACKET_COUNT,
                                  fragment_bytes, sizeof(fragment_bytes), NULL,
                                  0u) == JXSV_STATUS_OK);
     for (index = 0u; index < LONG_PACKET_COUNT; ++index)
@@ -229,8 +225,8 @@ static int test_codestream_sep_reassembly(void)
         CHECK(jxsv_depacketizer_push(&depacketizer, &packet, &result) ==
               (last ? JXSV_STATUS_COMPLETE : JXSV_STATUS_IN_PROGRESS));
     }
-    CHECK(result.picture_segment_size == LONG_SEGMENT_SIZE &&
-          memcmp(result.picture_segment, segment, LONG_SEGMENT_SIZE) == 0);
+    CHECK(result.picture_segment.size == LONG_SEGMENT_SIZE &&
+          memcmp(result.picture_segment.data, segment, LONG_SEGMENT_SIZE) == 0);
     return 0;
 }
 

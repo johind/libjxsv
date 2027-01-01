@@ -24,12 +24,12 @@ With CMake 3.25 or newer:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(libjxsv GIT_REPOSITORY https://github.com/johind/libjxsv.git GIT_TAG v0.2.0)
+FetchContent_Declare(libjxsv GIT_REPOSITORY https://github.com/johind/libjxsv.git GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(libjxsv)
 target_link_libraries(your_app PRIVATE jxsv::jxsv)
 ```
 
-After `cmake --install`, `find_package(jxsv 0.2 CONFIG REQUIRED)` provides the same target, and
+After `cmake --install`, `find_package(jxsv 0.3 CONFIG REQUIRED)` provides the same target, and
 `pkg-config jxsv` works for other build systems.
 
 With Swift Package Manager, for Swift 6.0, macOS 13, and iOS 16 or newer:
@@ -37,7 +37,7 @@ With Swift Package Manager, for Swift 6.0, macOS 13, and iOS 16 or newer:
 ```swift
 platforms: [.macOS(.v13), .iOS(.v16)],
 dependencies: [
-    .package(url: "https://github.com/johind/libjxsv.git", .upToNextMinor(from: "0.2.0"))
+    .package(url: "https://github.com/johind/libjxsv.git", .upToNextMinor(from: "0.3.0"))
 ],
 targets: [
     .executableTarget(name: "YourApp", dependencies: [.product(name: "Cjxsv", package: "libjxsv")])
@@ -57,15 +57,12 @@ const jxsv_stream_config config = {
     .transmission_mode = JXSV_TRANSMISSION_SEQUENTIAL,
     .packetization_mode = JXSV_PACKETIZATION_CODESTREAM,
     .scan_mode = JXSV_SCAN_PROGRESSIVE,
-    .maximum_payload_size = 1436,            /* 4-byte JPEG XS header included */
-    .maximum_picture_size = 2 * 1024 * 1024, /* bytes in one encoded frame, boxes included */
-    .maximum_packets = 2048,                 /* packets in one frame */
     .width = 1920,
     .height = 1080,
 };
 ```
 
-Larger frames are refused, so leave room above the size your encoder aims for.
+A receiver usually takes these from the SDP, and may leave an unknown width or height at 0.
 
 ## Sending
 
@@ -77,9 +74,7 @@ const jxsv_picture_segment_metadata metadata = {
     .frame_rate_numerator = 50,
     .frame_rate_denominator = 1,
     .sample_bit_depth = 10,
-    .sampling_structure = 0, /* 4:2:2 */
-    .ppih = ppih, /* profile and level, as in the codestream header */
-    .plev = plev,
+    .sampling_structure = JXSV_SAMPLING_YCBCR_422,
     .colour_primaries = 1, /* BT.709 */
     .transfer_characteristics = 1,
     .matrix_coefficients = 1,
@@ -89,14 +84,20 @@ jxsv_status status = jxsv_picture_segment_build(&metadata, codestream, codestrea
                                                 segment, segment_capacity, &segment_size);
 ```
 
-The result is a picture segment. Pass one per frame to the packetizer and take its payloads:
+The profile and level come from the codestream, and a bit depth or sampling that contradicts it is
+refused. The result is a picture segment. Pass one per frame to the packetizer and take its
+payloads:
 
 ```c
+const jxsv_packetizer_config sender = {
+    .stream = config,
+    .maximum_payload_size = 1436, /* 4-byte JPEG XS header included */
+};
 jxsv_packetizer packetizer;
-status = jxsv_packetizer_init(&packetizer, &config, NULL, 0); /* once per stream */
+status = jxsv_packetizer_init(&packetizer, &sender, NULL, 0); /* once per stream */
 
-const jxsv_frame frame = {{segment, NULL}, {segment_size, 0}};
-status = jxsv_packetizer_begin_frame(&packetizer, &frame);
+const jxsv_span frame = {segment, segment_size};
+status = jxsv_packetizer_begin_frame(&packetizer, &frame, 1);
 
 jxsv_packetizer_packet out;
 while (jxsv_packetizer_next(&packetizer, &out) == JXSV_STATUS_OK)
@@ -114,8 +115,8 @@ while (jxsv_packetizer_next(&packetizer, &out) == JXSV_STATUS_OK)
 Push payloads in sequence-number order, after any reordering:
 
 ```c
-static jxsv_fragment fragments[2048];  /* maximum_packets */
-static uint8_t bytes[2 * 1024 * 1024]; /* maximum_picture_size */
+static jxsv_fragment fragments[2048];  /* the most packets of one frame */
+static uint8_t bytes[2 * 1024 * 1024]; /* the largest encoded frame, boxes included */
 
 jxsv_depacketizer depacketizer;
 jxsv_status status = jxsv_depacketizer_init(&depacketizer, &config, fragments, 2048,
@@ -124,15 +125,21 @@ jxsv_status status = jxsv_depacketizer_init(&depacketizer, &config, fragments, 2
 /* For each RTP packet: */
 const jxsv_depacketizer_packet in = {payload, payload_size, sequence_number, timestamp, marker};
 jxsv_depacketizer_result result;
-if (jxsv_depacketizer_push(&depacketizer, &in, &result) == JXSV_STATUS_COMPLETE)
+status = jxsv_depacketizer_push(&depacketizer, &in, &result);
+if (status == JXSV_STATUS_COMPLETE)
 {
     decode(result.codestream.data, result.codestream.size); /* valid until the next push */
 }
+if (result.incident != JXSV_STATUS_OK)
+{
+    report_loss(result.incident); /* an earlier frame was dropped */
+}
 ```
 
-Every length is checked, so payloads can come straight from the network. After a loss, the
-depacketizer drops the damaged frame and resumes at the next one by itself.
-[Using the API](docs/api.md#loss-and-errors) explains each status.
+Larger frames are refused, so leave room above the size the encoder aims for. Every length is
+checked, so payloads can come straight from the network. After a loss, the depacketizer drops the
+damaged frame and resumes at the next one by itself. [Using the API](docs/api.md#loss-and-errors)
+explains each status.
 
 ## SDP
 
@@ -147,7 +154,7 @@ if (jxsv_media_parameters_parse(fmtp, fmtp_size, &parameters, &fault) != JXSV_ST
 }
 ```
 
-`jxsv_media_parameters_validate` checks them against your `config` and `metadata`.
+`jxsv_media_parameters_compare` lists where they differ from your `config` and `metadata`.
 
 ## Modes
 
@@ -176,11 +183,11 @@ make check
 ```
 
 This runs the tests, clang-format, and clang-tidy. With librtp checked out next to this repository,
-it also builds `jxsv_rtp_sender`, which streams a `.jxs` file over UDP. See [AGENTS.md](AGENTS.md)
+it also builds `jxsv_rtp_sender`, a short example that streams over UDP. See [AGENTS.md](AGENTS.md)
 to contribute.
 
 ## Status
 
-Version 0.2. The API may change before 1.0; the [changelog](CHANGELOG.md) lists each change.
+Version 0.3. The API may change before 1.0; the [changelog](CHANGELOG.md) lists each change.
 Developed with AI assistance. Licensed under the [Apache License 2.0](LICENSE), which grants no
 rights to JPEG XS patents.

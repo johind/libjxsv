@@ -6,6 +6,11 @@
 
 #include <jxsv/jxsv.h>
 
+static inline uint16_t jxsv_read_u16(const uint8_t *bytes)
+{
+    return (uint16_t)(((uint32_t)bytes[0] << 8u) | bytes[1]);
+}
+
 /* ISO/IEC 21122-1:2022 Table A.2 marker codes. */
 #define JXSV_SOC UINT16_C(0xff10)
 #define JXSV_EOC UINT16_C(0xff11)
@@ -41,44 +46,37 @@
 typedef struct jxsv_segment_info
 {
     jxsv_picture_segment_metadata metadata;
-    uint16_t ppih; /* The codestream's PIH values, which jxpl must repeat. */
-    uint16_t plev;
-    uint16_t width;
-    uint16_t height;
-    uint16_t slice_height;
+    jxsv_codestream_header header;
+    size_t slice_height;
     size_t precinct_rows;
     size_t precincts_per_row;
     size_t band_count;
-    size_t prefix_size; /* The jpvs and colr boxes before the codestream. */
-    size_t header_size; /* The prefix and the codestream header up to the first slice. */
-    size_t slice_count;
+    size_t prefix_size;        /* The jpvs and colr boxes before the codestream. */
+    size_t header_size;        /* The prefix and the codestream header up to the first slice. */
     uint8_t frame_rate_failed; /* frat held a value that fails, so it reads as unknown. */
 } jxsv_segment_info;
 
 /* These take valid pointers: the public functions that call them check their arguments. */
-jxsv_status jxsv_picture_segment_inspect(const uint8_t *input, size_t input_size,
-                                         jxsv_segment_info *info, jxsv_codestream_view *codestream);
+jxsv_status jxsv_picture_segment_inspect(jxsv_span segment, jxsv_segment_info *info,
+                                         jxsv_span *codestream);
 /* Inspects the boxes and then the codestream header. Fails only when the boxes' layout fails.
- * A value that fails in the boxes, including a jxpl Ppih or Plev that differs from the
- * codestream's, is reported in box_status, with the metadata as read in info, and a codestream
- * header whose structure cannot be read in codestream_status, with info's other fields zero. */
-jxsv_status jxsv_picture_segment_inspect_layers(const uint8_t *input, size_t input_size,
-                                                jxsv_segment_info *info,
-                                                jxsv_codestream_view *codestream,
-                                                jxsv_status *box_status,
+ * A value that fails in the boxes is reported in box_status, as JXSV_STATUS_METADATA_MISMATCH when
+ * jxpl differs from the codestream, with the metadata as read in info. A codestream header that
+ * cannot be read is reported in codestream_status, and info->header is then zero. */
+jxsv_status jxsv_picture_segment_inspect_layers(jxsv_span segment, jxsv_segment_info *info,
+                                                jxsv_span *codestream, jxsv_status *box_status,
                                                 jxsv_status *codestream_status);
+jxsv_status jxsv_slice_header_unit_slice_count(jxsv_span header_unit, uint32_t *slice_count);
 jxsv_status jxsv_validate_stream_config(const jxsv_stream_config *config);
 /* Which of the stream's width, height, and scan mode a segment disagrees with, as
  * JXSV_MEDIA_WIDTH, HEIGHT, and INTERLACE bits. A field segment of a two-field stream is half
- * the frame's height. What the segment does not give cannot disagree: the size when its
- * codestream header failed (info->width is then 0), and the scan mode when frat failed. */
+ * the frame's height. What either side leaves unknown cannot disagree: a size not declared, the
+ * size when the codestream header failed, and the scan mode when frat failed. */
 uint32_t jxsv_segment_config_mismatches(const jxsv_stream_config *config,
                                         const jxsv_segment_info *info);
 /* Inspects a segment and lists its slices, each from its slice header through its last
  * precinct; the last also holds EOC (RFC 9134 section 4.1). */
-jxsv_status jxsv_index_segment(const uint8_t *segment, size_t segment_size, jxsv_slice *slices,
-                               size_t slice_capacity, jxsv_segment_info *info);
-jxsv_status jxsv_slice_header_unit_slice_count(const uint8_t *header_unit, size_t header_unit_size,
-                                               size_t *slice_count);
+jxsv_status jxsv_index_segment(jxsv_span segment, jxsv_span *slices, size_t slice_capacity,
+                               jxsv_segment_info *info);
 
 #endif
