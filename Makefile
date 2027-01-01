@@ -10,9 +10,8 @@ LLVM_BIN := $(if $(LLVM_PREFIX),$(LLVM_PREFIX)/bin/,)
 CLANG_FORMAT ?= $(LLVM_BIN)clang-format
 CLANG_TIDY ?= $(LLVM_BIN)clang-tidy
 FUZZ_CC ?= $(LLVM_BIN)clang
-FUZZ_BUILD_DIR ?= build/fuzz-llvm
-# Seconds each libFuzzer target runs in `make fuzz`, after the bounded smoke tests. It must be
-# positive: libFuzzer treats 0 as no limit.
+# Seconds each libFuzzer target runs in `make fuzz`. It must be positive: libFuzzer
+# treats 0 as no limit.
 FUZZ_SECONDS ?= 30
 FUZZ_TARGETS := payload_header depacketizer picture_segment packetizer media_parameters
 # The librtp integration test and sender build when the sibling checkout is present.
@@ -62,15 +61,16 @@ format-check: configure
 static-analysis: build
 	$(CMAKE) --build build/dev --target static-analysis
 
+# What a run finds is kept in build/fuzz/corpus; tests/fuzz/corpus only seeds it.
 fuzz:
-	$(CMAKE) --preset fuzz -B $(FUZZ_BUILD_DIR) -DCMAKE_C_COMPILER="$(FUZZ_CC)"
-	$(CMAKE) --build $(FUZZ_BUILD_DIR)
-	$(CTEST) --test-dir $(FUZZ_BUILD_DIR) --output-on-failure -L fuzz
+	$(CMAKE) --preset fuzz -DCMAKE_C_COMPILER="$(FUZZ_CC)"
+	$(CMAKE) --build --preset fuzz
 	@set -e; for target in $(FUZZ_TARGETS); do \
-		corpus="$(FUZZ_BUILD_DIR)/fuzz-corpus/$$(echo $$target | tr _ -)"; \
-		if [ ! -d "$$corpus" ]; then corpus=""; fi; \
+		corpus="$$(echo $$target | tr _ -)"; \
+		mkdir -p "build/fuzz/corpus/$$corpus"; \
 		echo "jxsv_fuzz_$$target: $(FUZZ_SECONDS) s"; \
-		"$(FUZZ_BUILD_DIR)/jxsv_fuzz_$$target" -max_total_time=$(FUZZ_SECONDS) $$corpus; \
+		"build/fuzz/jxsv_fuzz_$$target" -max_total_time=$(FUZZ_SECONDS) \
+			"build/fuzz/corpus/$$corpus" "tests/fuzz/corpus/$$corpus"; \
 	done
 
 clean:
