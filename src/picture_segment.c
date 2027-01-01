@@ -278,9 +278,9 @@ static jxsv_status read_codestream_header(jxsv_span codestream, jxsv_segment_inf
                 header->bit_depth[index] = component[2u * index];
                 header->sampling_x[index] = (uint8_t)(component[2u * index + 1u] >> 4u);
                 header->sampling_y[index] = (uint8_t)(component[2u * index + 1u] & 15u);
-                /* sx sets the precinct width (A.4.4). */
+                /* sx sets the precinct width (A.4.4). Callers divide by both factors. */
                 if (header->bit_depth[index] == 0u || header->sampling_x[index] == 0u ||
-                    header->sampling_x[index] > 2u)
+                    header->sampling_x[index] > 2u || header->sampling_y[index] == 0u)
                 {
                     return JXSV_STATUS_FIELD_OUT_OF_RANGE;
                 }
@@ -536,11 +536,9 @@ jxsv_status jxsv_picture_segment_build(const jxsv_picture_segment_metadata *meta
     write_u16(prefix + colr + 15u, metadata->matrix_coefficients);
     prefix[colr + 17u] = (uint8_t)(metadata->full_range << 7u);
 
+    /* First the codestream, which may lie in the output, where the boxes would overwrite it. */
+    memmove(output + prefix_size, codestream, codestream_size);
     memcpy(output, prefix, prefix_size);
-    if (output + prefix_size != codestream)
-    {
-        memcpy(output + prefix_size, codestream, codestream_size);
-    }
     *written = required;
     return JXSV_STATUS_OK;
 }

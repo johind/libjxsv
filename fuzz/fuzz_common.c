@@ -194,8 +194,9 @@ static jxsv_status push_stream_packet(jxsv_depacketizer *depacketizer, const str
 /*
  * A correct stream over a network that the input controls. Byte 0 selects the mode, byte 1 the
  * payload size, and byte 2 the first sequence number. Each byte after them sends a packet, loses
- * some, repeats an old one, or reorders what a T=0 sender sends. Whatever happens, every field of
- * which no packet was lost arrives byte for byte, and no other does. With bit 7 of byte 0 the
+ * some, cuts the field short, repeats an old packet, or reorders what a T=0 sender sends. Whatever
+ * happens, every field sent and received whole arrives byte for byte, no other does, and the packet
+ * after one cut short reports it. With bit 7 of byte 0 the
  * network also alters packets, and the depacketizer only has to stay consistent.
  */
 void jxsv_fuzz_depacketizer_input(const uint8_t *data, size_t size)
@@ -216,6 +217,9 @@ void jxsv_fuzz_depacketizer_input(const uint8_t *data, size_t size)
     uint16_t sequence;
     uint8_t number = 0u;
     uint8_t previous_arrived = 0u;
+    int known_start = 0; /* The field's first packet did not follow a gap. */
+    int was_cut = 0;
+    int must_report = 0;
     int alters;
     int two_fields;
 
@@ -243,7 +247,15 @@ void jxsv_fuzz_depacketizer_input(const uint8_t *data, size_t size)
 
         switch (data[offset] & 7u)
         {
-        case 4u: /* Lost, with the rest of the field for the largest argument. */
+        case 4u:                 /* Lost, with the rest of the field for the largest argument. */
+            if (argument == 30u) /* Never sent: the sender gave the rest of the field up. */
+            {
+                must_report |= known_start && field.next != 0u && field.damaged == 0u;
+                was_cut = 1;
+                field.damaged = 1u;
+                field.next = field.count;
+                break;
+            }
             field.damaged = 1u;
             sequence = (uint16_t)(sequence + (argument == 31u ? field.count - field.next : 1u));
             field.next = argument == 31u ? field.count : field.next + 1u;
@@ -313,8 +325,16 @@ void jxsv_fuzz_depacketizer_input(const uint8_t *data, size_t size)
             REQUIRE((status == JXSV_STATUS_COMPLETE) == (last && field.damaged == 0u));
             REQUIRE(status == JXSV_STATUS_COMPLETE || status == JXSV_STATUS_IN_PROGRESS ||
                     (status == JXSV_STATUS_IGNORED_PACKET && field.damaged != 0u));
-            REQUIRE(result.incident == JXSV_STATUS_OK ||
-                    result.incident == JXSV_STATUS_PACKET_LOSS);
+            REQUIRE(result.incident != JXSV_STATUS_DISCONTINUITY || was_cut);
+            REQUIRE(result.incident != JXSV_STATUS_OK || !must_report);
+            was_cut = 0;
+            must_report = 0;
+            if (field.next == 1u)
+            {
+                /* A T=1 field starts with its first packet, whatever came before. */
+                known_start = config.stream.transmission_mode == JXSV_TRANSMISSION_SEQUENTIAL ||
+                              (sent != 1u && result.incident != JXSV_STATUS_PACKET_LOSS);
+            }
             if (status == JXSV_STATUS_COMPLETE)
             {
                 const jxsv_span expected = field.spans[field.field_index];

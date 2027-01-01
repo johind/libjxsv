@@ -832,6 +832,7 @@ static int test_codestream_header_errors(void)
     CHECK_STREAM_MUTATION(CDT_OFFSET + 3u, 1u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_STREAM_MUTATION(CDT_OFFSET + 3u, 7u, JXSV_STATUS_INVALID_COMBINATION);
     CHECK_STREAM_MUTATION(CDT_OFFSET + 5u, 0x31u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
+    CHECK_STREAM_MUTATION(CDT_OFFSET + 5u, 0x10u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_STREAM_MUTATION(CDT_OFFSET + 4u, 0u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     CHECK_STREAM_MUTATION(PIH_NC_OFFSET, 0u, JXSV_STATUS_FIELD_OUT_OF_RANGE);
     /* Table A.7: NL,x is 1 to 8, and NL,y at most min(NL,x, 6). */
@@ -1285,6 +1286,7 @@ static int test_build_in_place(void)
     const size_t size = make_codestream(codestream, sizeof(codestream), &metadata, 1920u, 1080u);
     size_t required = 0u;
     size_t written = 0u;
+    size_t offset;
 
     CHECK(size != 0u);
     metadata.has_mastering_display = 1u;
@@ -1299,6 +1301,15 @@ static int test_build_in_place(void)
     CHECK(jxsv_picture_segment_build(&metadata, segment + required - size, size, segment,
                                      sizeof(segment), &written) == JXSV_STATUS_OK);
     CHECK(written == required && memcmp(segment, expected, required) == 0);
+    /* A codestream elsewhere in the output moves to its place. */
+    for (offset = 0u; offset <= required - size; offset += 7u)
+    {
+        memset(segment, 0x5a, sizeof(segment));
+        memcpy(segment + offset, codestream, size);
+        CHECK(jxsv_picture_segment_build(&metadata, segment + offset, size, segment,
+                                         sizeof(segment), &written) == JXSV_STATUS_OK);
+        CHECK(written == required && memcmp(segment, expected, required) == 0);
+    }
     return 0;
 }
 

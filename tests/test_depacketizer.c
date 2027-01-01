@@ -368,8 +368,10 @@ static int test_push_arguments(void)
     CHECK(jxsv_depacketizer_push(&receiver.depacketizer, &packet, NULL) ==
           JXSV_STATUS_INVALID_ARGUMENT);
     packet.marker = 2u;
+    receiver.result.incident = JXSV_STATUS_PACKET_LOSS;
     CHECK(jxsv_depacketizer_push(&receiver.depacketizer, &packet, &receiver.result) ==
-          JXSV_STATUS_INVALID_ARGUMENT);
+              JXSV_STATUS_INVALID_ARGUMENT &&
+          receiver.result.incident == JXSV_STATUS_OK);
     packet.marker = 0u;
     packet.payload = NULL;
     CHECK(jxsv_depacketizer_push(&receiver.depacketizer, &packet, &receiver.result) ==
@@ -829,6 +831,7 @@ static int test_arbitrary_resynchronization(void)
 {
     static sent_frame frames[4];
     static test_receiver receiver;
+    jxsv_packetizer_packet refused;
     size_t index;
 
     for (index = 0u; index < 4u; ++index)
@@ -861,6 +864,60 @@ static int test_arbitrary_resynchronization(void)
     CHECK_FIELD(&receiver, &frames[1], 0u, 90u, COMPLETE, DISCONTINUITY);
     CHECK(send_range(&receiver, &frames[2], 0u, 5u, 100u, JXSV_STATUS_IN_PROGRESS) == 0);
     CHECK_FIELD(&receiver, &frames[3], 0u, 110u, COMPLETE, DISCONTINUITY);
+
+    /* After a loss whose frame is known, the next frame starts for certain, so cutting it short is
+     * a second incident, and so is cutting the one after it. */
+    /* F went from 3 to 0. */
+    CHECK_PUSH(&receiver, &frames[0].packets[0], 120u, IN_PROGRESS, DISCONTINUITY);
+    ++receiver.sequence;
+    CHECK_PUSH(&receiver, &frames[0].packets[2], 120u, IGNORED_PACKET, PACKET_LOSS);
+    CHECK(send_range(&receiver, &frames[1], 0u, 5u, 130u, JXSV_STATUS_IN_PROGRESS) == 0);
+    CHECK_PUSH(&receiver, &frames[2].packets[0], 140u, IN_PROGRESS, DISCONTINUITY);
+    CHECK(send_range(&receiver, &frames[2], 1u, 5u, 140u, JXSV_STATUS_IN_PROGRESS) == 0);
+    CHECK_FIELD(&receiver, &frames[3], 0u, 150u, COMPLETE, DISCONTINUITY);
+
+    /* The same after joining: only the joined frame may lack packets without an incident. */
+    CHECK(open_receiver(&receiver, &frames[0].config) == 0);
+    CHECK(send_range(&receiver, &frames[0], 2u, frames[0].count, 10u, JXSV_STATUS_IN_PROGRESS) ==
+          0);
+    CHECK(send_range(&receiver, &frames[1], 0u, 4u, 20u, JXSV_STATUS_IN_PROGRESS) == 0);
+    CHECK_FIELD(&receiver, &frames[2], 0u, 30u, COMPLETE, DISCONTINUITY);
+
+    /* An empty packet or one that is refused does not say where the gap before it ended. */
+    receiver.sequence = (uint16_t)(receiver.sequence + 2u);
+    CHECK(jxsv_depacketizer_push(
+              &receiver.depacketizer,
+              &(jxsv_depacketizer_packet){.sequence_number = receiver.sequence++, .timestamp = 40u},
+              &receiver.result) == JXSV_STATUS_IGNORED_PACKET &&
+          receiver.result.incident == JXSV_STATUS_PACKET_LOSS);
+    CHECK(send_range(&receiver, &frames[3], 2u, 5u, 40u, JXSV_STATUS_IN_PROGRESS) == 0);
+    CHECK_FIELD(&receiver, &frames[0], 0u, 50u, COMPLETE, OK);
+    refused = frames[1].packets[0];
+    refused.payload_header[0] ^= 0x80u; /* T = 1 */
+    CHECK_PUSH(&receiver, &refused, 60u, METADATA_MISMATCH, OK);
+    CHECK(send_range(&receiver, &frames[1], 1u, 5u, 60u, JXSV_STATUS_IN_PROGRESS) == 0);
+    CHECK_FIELD(&receiver, &frames[2], 0u, 70u, COMPLETE, OK);
+    return 0;
+}
+
+/* The packets left of a dropped T=0 frame are known by its timestamp until the next frame starts.
+ * A later frame with that timestamp, after the 32 bits wrapped or a clip restarted, is another. */
+static int test_dropped_timestamp_returns(void)
+{
+    static sent_frame frames[3];
+    static test_receiver receiver;
+    size_t index;
+
+    for (index = 0u; index < 3u; ++index)
+        CHECK(make_sliced_frame(&frames[index], JXSV_TRANSMISSION_ARBITRARY, (uint8_t)index) == 0);
+    CHECK(open_receiver(&receiver, &frames[0].config) == 0);
+    CHECK_PUSH(&receiver, &frames[0].packets[0], 100u, IN_PROGRESS, OK);
+    ++receiver.sequence;
+    CHECK_PUSH(&receiver, &frames[0].packets[2], 100u, IGNORED_PACKET, PACKET_LOSS);
+    CHECK_FIELD(&receiver, &frames[1], 0u, 200u, COMPLETE, OK);
+    ++receiver.sequence;
+    CHECK_FIELD(&receiver, &frames[2], 0u, 100u, COMPLETE, PACKET_LOSS);
+    CHECK(holds_field(&receiver, &frames[2], 0u, 100u));
     return 0;
 }
 
@@ -1293,7 +1350,8 @@ int main(void)
            test_field_box_mismatch() || test_packet_loss() || test_one_packet_field_after_loss() ||
            test_join_mid_frame() || test_sequence_windows() || test_late_copies() ||
            test_frame_cut_short() || test_repeated_position() ||
-           test_arbitrary_resynchronization() || test_payload_header_against_stream() ||
-           test_counter_limits() || test_storage_limits() || test_malformed_slice_fields() ||
-           test_metadata_mismatches() || test_value_failures() || test_optional_box_values();
+           test_arbitrary_resynchronization() || test_dropped_timestamp_returns() ||
+           test_payload_header_against_stream() || test_counter_limits() || test_storage_limits() ||
+           test_malformed_slice_fields() || test_metadata_mismatches() || test_value_failures() ||
+           test_optional_box_values();
 }

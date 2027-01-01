@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Jori Hinderfeld
 
-#include <jxsv/jxsv.h>
+#include "internal.h"
 
 #include <string.h>
 
@@ -276,7 +276,7 @@ static int sampling_matches_matrix(jxsv_media_sampling sampling, uint16_t matrix
     case JXSV_MEDIA_SAMPLING_YCBCR_444:
     case JXSV_MEDIA_SAMPLING_YCBCR_422:
     case JXSV_MEDIA_SAMPLING_YCBCR_420:
-        return !constant && matrix != JXSV_CICP_ICTCP;
+        return !constant && matrix != JXSV_CICP_ICTCP && matrix != JXSV_CICP_IDENTITY_MATRIX;
     case JXSV_MEDIA_SAMPLING_CLYCBCR_444:
     case JXSV_MEDIA_SAMPLING_CLYCBCR_422:
     case JXSV_MEDIA_SAMPLING_CLYCBCR_420:
@@ -285,6 +285,9 @@ static int sampling_matches_matrix(jxsv_media_sampling sampling, uint16_t matrix
     case JXSV_MEDIA_SAMPLING_ICTCP_422:
     case JXSV_MEDIA_SAMPLING_ICTCP_420:
         return matrix == JXSV_CICP_ICTCP;
+    case JXSV_MEDIA_SAMPLING_RGB:
+    case JXSV_MEDIA_SAMPLING_XYZ:
+        return matrix == JXSV_CICP_IDENTITY_MATRIX;
     default:
         return 1;
     }
@@ -329,10 +332,10 @@ static int colorimetry_matches_metadata(jxsv_media_colorimetry colorimetry,
 {
     const uint16_t primaries = metadata->colour_primaries;
     const uint16_t matrix = metadata->matrix_coefficients;
-    /* No matrix converts R'G'B' samples. A payload
-     * that does not signal its sampling may carry either. */
+    /* No matrix converts R'G'B' samples. A payload that does not signal its sampling may carry
+     * either. */
     const int unknown_sampling = !payload_gives_sample_characteristics(metadata);
-    const int rgb = is_rgb(metadata->sampling_structure);
+    const int rgb = !unknown_sampling && is_rgb(metadata->sampling_structure);
     uint16_t expected_primaries;
     int matrix_matches;
 
@@ -590,7 +593,7 @@ static jxsv_status check_parameters(const jxsv_media_parameters *parameters,
         if ((entry->kind == KIND_NUMBER && (value < entry->minimum || value > entry->maximum)) ||
             (entry->kind == KIND_RATIO && (top == 0u || bottom == 0u)))
         {
-            return refuse(fault, JXSV_STATUS_INVALID_COMBINATION, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
+            return refuse(fault, JXSV_STATUS_FIELD_OUT_OF_RANGE, JXSV_MEDIA_FAULT_OUT_OF_RANGE,
                           BIT(index));
         }
         if (entry->kind == KIND_RATIO && bottom != 1u && gcd_u32(top, bottom) != 1u)
@@ -997,6 +1000,10 @@ jxsv_status jxsv_media_parameters_compare(const jxsv_media_parameters *parameter
         return JXSV_STATUS_INVALID_ARGUMENT;
     }
     status = check_parameters(parameters, NULL);
+    if (status == JXSV_STATUS_OK)
+    {
+        status = jxsv_validate_stream_config(config);
+    }
     if (status != JXSV_STATUS_OK)
     {
         return status;
@@ -1031,6 +1038,11 @@ jxsv_status jxsv_media_parameters_compare(const jxsv_media_parameters *parameter
     }
     if (metadata != NULL)
     {
+        if (payload_gives_frame_rate(metadata) &&
+            is_present(parameters, JXSV_MEDIA_INTERLACE) != (metadata->interlaced != 0u))
+        {
+            mismatch |= JXSV_MEDIA_INTERLACE;
+        }
         if (is_present(parameters, JXSV_MEDIA_PROFILE) && parameters->profile != metadata->ppih)
         {
             mismatch |= JXSV_MEDIA_PROFILE;

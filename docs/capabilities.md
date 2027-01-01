@@ -38,7 +38,7 @@ also knows these later additions, with values taken from other sources:
 
 | Addition | Source |
 | --- | --- |
-| 4:2:0 sampling | VSF TR-07:2026 Table 1 |
+| 4:2:0 sampling | VSF TR-08:2026 Table 1 |
 | One component (4:0:0) | VSF TR-08:2026 Table 1 |
 | Profile `TDC444.12`, in the SDP only | VSF TR-08:2026 |
 | Profiles `Main420.12` and `High420.12` | SVT-JPEG-XS |

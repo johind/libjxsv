@@ -159,7 +159,9 @@ typedef struct jxsv_codestream_header
     uint32_t slice_count;
 } jxsv_codestream_header;
 
-/* Reads the header of a codestream, which may end anywhere after its first slice header. */
+/* Reads the header of a codestream. The input may end at the first slice header or anywhere after
+ * it. One that ends between two earlier marker segments cannot be told from a whole header once it
+ * has what libjxsv needs. */
 JXSV_API JXSV_NODISCARD jxsv_status jxsv_codestream_header_parse(const uint8_t *input,
                                                                  size_t input_size,
                                                                  jxsv_codestream_header *header);
@@ -221,11 +223,11 @@ typedef struct jxsv_picture_segment_metadata
 JXSV_API JXSV_NODISCARD jxsv_status
 jxsv_picture_segment_size(const jxsv_picture_segment_metadata *metadata, size_t codestream_size,
                           size_t *picture_segment_size);
-/* Writes the boxes and then the codestream. The output must not overlap the codestream, unless the
- * codestream already lies where it belongs: at the end of the picture segment, which has the size
- * jxsv_picture_segment_size gives. Like the parser, the packetizer, and the depacketizer, this
- * checks the boxes and the codestream structure that payload mapping reads, not whether the
- * codestream conforms. */
+/* Writes the boxes and then the codestream. The codestream may lie in the output, which then
+ * overwrites it; at the end of the picture segment, whose size jxsv_picture_segment_size gives, it
+ * need not move. Like the parser, the packetizer, and the
+ * depacketizer, this checks the boxes and the codestream structure that payload mapping reads, not
+ * whether the codestream conforms. */
 JXSV_API JXSV_NODISCARD jxsv_status jxsv_picture_segment_build(
     const jxsv_picture_segment_metadata *metadata, const uint8_t *codestream,
     size_t codestream_size, uint8_t *output, size_t output_capacity, size_t *written);
@@ -320,7 +322,7 @@ JXSV_API JXSV_NODISCARD jxsv_status jxsv_packetizer_next(jxsv_packetizer *packet
                                                          jxsv_packetizer_packet *packet);
 /* Drops the rest of the frame begun, so that another can begin. F advances only if a packet of the
  * frame was returned. Does nothing between frames. */
-JXSV_API JXSV_NODISCARD jxsv_status jxsv_packetizer_cancel_frame(jxsv_packetizer *packetizer);
+JXSV_API jxsv_status jxsv_packetizer_cancel_frame(jxsv_packetizer *packetizer);
 /* The packets of the whole frame begun, both fields included. Available from begin_frame until
  * next returns the frame's last packet. */
 JXSV_API JXSV_NODISCARD jxsv_status jxsv_packetizer_frame_packets(const jxsv_packetizer *packetizer,
@@ -409,6 +411,7 @@ typedef struct jxsv_depacketizer
     uint8_t have_sequence;
     uint8_t have_discarded;
     uint8_t resynchronizing;
+    uint8_t after_gap; /* The packets before the next one are not all known. */
     uint8_t uncertain_start;
 } jxsv_depacketizer;
 
@@ -421,12 +424,12 @@ JXSV_API JXSV_NODISCARD jxsv_status jxsv_depacketizer_init(
     size_t fragment_bytes_capacity, uint8_t *reassembly, size_t reassembly_capacity);
 /* Forgets the field in progress and the sequence, for a new SSRC or a seek. The configuration and
  * the storage stay. */
-JXSV_API JXSV_NODISCARD jxsv_status jxsv_depacketizer_reset(jxsv_depacketizer *depacketizer);
+JXSV_API jxsv_status jxsv_depacketizer_reset(jxsv_depacketizer *depacketizer);
 /* Takes one RTP payload and returns what became of it: JXSV_STATUS_IN_PROGRESS, COMPLETE,
  * DUPLICATE_PACKET, or IGNORED_PACKET. Any other status refuses the packet, or the field it
- * completes, and drops the frame in progress. Except for JXSV_STATUS_INVALID_ARGUMENT, every push
- * also writes result->incident, so a frame was lost when that is not JXSV_STATUS_OK or the push
- * fails. */
+ * completes, and drops the frame in progress, except that JXSV_STATUS_INVALID_ARGUMENT changes
+ * nothing. Every push also writes result->incident. A frame was lost when that is not
+ * JXSV_STATUS_OK or the push fails. */
 JXSV_API JXSV_NODISCARD jxsv_status jxsv_depacketizer_push(jxsv_depacketizer *depacketizer,
                                                            const jxsv_depacketizer_packet *packet,
                                                            jxsv_depacketizer_result *result);
@@ -500,7 +503,8 @@ typedef enum jxsv_media_range
  * parameter given with a name libjxsv does not know, such as a profile defined later, and is set
  * only by parsing. Section 8.2 has an answerer reject a value it does not support. After parsing,
  * transmode and range hold the value in effect, which section 7.1 assumes when the parameter is
- * left out: transmode 1, and RANGE NARROW, or FULL with colorimetry=UNSPECIFIED. rate has neither a
+ * left out: transmode 1, and RANGE NARROW, or FULL with colorimetry=UNSPECIFIED. The field of an
+ * unrecognized parameter means nothing. rate has neither a
  * field nor a bit in `present`: section 8.1 carries it in a=rtpmap, and its one legal value is
  * 90000. The parser still refuses another value in a=fmtp, and JXSV_MEDIA_RATE then names it in the
  * fault. */

@@ -58,6 +58,7 @@ jxsv_status jxsv_depacketizer_reset(jxsv_depacketizer *depacketizer)
     drop_frame(depacketizer);
     depacketizer->have_discarded = 0u;
     depacketizer->have_sequence = 0u;
+    depacketizer->after_gap = 1u;
     return JXSV_STATUS_OK;
 }
 
@@ -505,6 +506,7 @@ static int advance_sequence(jxsv_depacketizer *depacketizer, uint16_t sequence_n
         }
         *incident = ahead < UINT16_C(0x8000) ? JXSV_STATUS_PACKET_LOSS : JXSV_STATUS_DISCONTINUITY;
         drop_frame(depacketizer);
+        depacketizer->after_gap = 1u;
     }
     depacketizer->expected_sequence_number = (uint16_t)(sequence_number + 1u);
     depacketizer->have_sequence = 1u;
@@ -519,13 +521,16 @@ jxsv_status jxsv_depacketizer_push(jxsv_depacketizer *depacketizer,
     uint32_t ordinal;
     jxsv_status status;
 
-    if (depacketizer == NULL || packet == NULL || result == NULL ||
-        depacketizer->initialized != 1u || packet->marker > 1u ||
-        (packet->payload_size != 0u && packet->payload == NULL))
+    if (result == NULL)
     {
         return JXSV_STATUS_INVALID_ARGUMENT;
     }
     result->incident = JXSV_STATUS_OK;
+    if (depacketizer == NULL || packet == NULL || depacketizer->initialized != 1u ||
+        packet->marker > 1u || (packet->payload_size != 0u && packet->payload == NULL))
+    {
+        return JXSV_STATUS_INVALID_ARGUMENT;
+    }
     if (!advance_sequence(depacketizer, packet->sequence_number, &result->incident))
     {
         return classify_late_packet(depacketizer, packet);
@@ -539,6 +544,7 @@ jxsv_status jxsv_depacketizer_push(jxsv_depacketizer *depacketizer,
     if (status != JXSV_STATUS_OK)
     {
         drop_frame(depacketizer);
+        depacketizer->after_gap = 1u;
         return status;
     }
     ordinal = packet_ordinal(depacketizer, &header);
@@ -551,8 +557,8 @@ jxsv_status jxsv_depacketizer_push(jxsv_depacketizer *depacketizer,
         }
         if (depacketizer->resynchronizing == 0u)
         {
-            /* A T=0 field that was joined, or that a gap preceded, may lack packets for a reason
-             * already known. */
+            /* A T=0 field whose first packet followed a gap may lack packets for a reason already
+             * known. */
             if (depacketizer->uncertain_start == 0u ||
                 is_field_in_progress(depacketizer, packet, &header))
             {
@@ -562,14 +568,18 @@ jxsv_status jxsv_depacketizer_push(jxsv_depacketizer *depacketizer,
         }
         if (!can_start_field(depacketizer, packet, &header, ordinal))
         {
+            depacketizer->after_gap = 0u;
             return JXSV_STATUS_IGNORED_PACKET;
         }
     }
     if (depacketizer->in_field == 0u)
     {
         depacketizer->uncertain_start =
-            (uint8_t)(depacketizer->resynchronizing != 0u && !is_sequential(depacketizer));
+            (uint8_t)(depacketizer->after_gap != 0u && !is_sequential(depacketizer));
+        depacketizer->after_gap = 0u;
         depacketizer->resynchronizing = 0u;
+        /* The dropped field is over, and its timestamp can return with another one. */
+        depacketizer->have_discarded = 0u;
         depacketizer->in_field = 1u;
         depacketizer->timestamp = packet->timestamp;
         depacketizer->f_counter = header.f_counter;
